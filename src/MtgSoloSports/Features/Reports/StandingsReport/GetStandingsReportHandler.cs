@@ -10,7 +10,6 @@ using MtgSoloSports.Features.Simulation.GlobalStage;
 using MtgSoloSports.Persistence.Saves;
 using MtgSoloSports.Shared;
 using MtgSoloSports.SimulationKernel.Leagues;
-using MtgSoloSports.SimulationKernel.Random;
 using MtgSoloSports.SimulationKernel.Seasons;
 
 namespace MtgSoloSports.Features.Reports.StandingsReport;
@@ -246,8 +245,8 @@ public sealed class GetStandingsReportHandler
         }
 
         List<List<SeasonStageEntry>> groups = GetCurrentStandingsHandler.GroupProvisional(stageRows, league, names);
-        Pcg32V1 fork = await GetCurrentStandingsHandler.ForkRngAsync(context, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<SeasonRankedAthlete> ranked = GetCurrentStandingsHandler.AccumulateAndRankProvisional(groups, league, rules, fork);
+        IReadOnlyList<SeasonRankedAthlete> ranked = await CumulativeLeagueStandings.RankAsync(
+            context, league, groups, rules, cancellationToken).ConfigureAwait(false);
         return new ReportData(
             false,
             "provisional",

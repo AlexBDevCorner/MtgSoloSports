@@ -16,4 +16,5 @@ public sealed record CurrentStandingEntry(
     bool IsChampion,
     int SportingColor = 0,
     string SportingColorName = "Unknown",
-    string? ImageUrl = null);
+    string? ImageUrl = null,
+    int? PositionChange = null);

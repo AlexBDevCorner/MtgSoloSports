@@ -438,6 +438,8 @@ Maintain query projections for career totals/records transactionally. Historical
 
 React uses matching vertical feature folders: dashboard, league standings, live round, athlete profile, Superleague, Cups, history, records, save management.
 
+League tables compare each athlete’s cumulative season rank after consecutive completed stages in the same league. Stage 1 has no comparison. For a provisional table, an exact tie uses a read-only fork of that league’s final round RNG checkpoint for the stage. This keeps the rank reproducible when later stages are played. The final table compares the persisted season rank with the cumulative rank after Stage 31.
+
 Live simulation flow:
 
 `click -> backend fully simulates/persists -> immutable presentation payload -> React reveal animation`.

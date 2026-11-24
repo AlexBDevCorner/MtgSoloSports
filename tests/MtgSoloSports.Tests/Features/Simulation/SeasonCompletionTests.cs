@@ -4,6 +4,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using MtgSoloSports.Features.History.GetSeasonTable;
 using MtgSoloSports.Features.Leagues.CurrentStandings;
 using MtgSoloSports.Features.Leagues.SeasonProgress;
 using MtgSoloSports.Features.Leagues.SeasonTable;
@@ -181,6 +182,7 @@ public sealed class SeasonCompletionTests
             current.IsFinal.ShouldBeFalse();
             current.IsSeasonComplete.ShouldBeFalse();
             current.Standings.Count.ShouldBe(32);
+            current.Standings.ShouldAllBe(s => s.PositionChange == null);
             current.Standings.Select(s => s.SeasonRank).ShouldBe(Enumerable.Range(1, 32).ToList());
             current.SeasonChecksum.Length.ShouldBe(64);
 
@@ -204,6 +206,8 @@ public sealed class SeasonCompletionTests
             // Season table does not exist yet.
             GetSeasonTableHandler table = new(store);
             await Should.ThrowAsync<SeasonTableNotFoundException>(() => table.HandleAsync(created.Detail.SaveId, first, 1));
+
+            await AssertMovementAcrossStagesAsync(store, current);
         }
         finally
         {
@@ -246,10 +250,58 @@ public sealed class SeasonCompletionTests
             seasonTable.SeasonChecksum.ShouldBe(current.SeasonChecksum);
             seasonTable.Standings.Select(s => s.AthleteId).ShouldBe(current.Standings.Select(s => s.AthleteId).ToList());
             seasonTable.Standings.Select(s => s.SeasonRank).ShouldBe(Enumerable.Range(1, 32).ToList());
+            GetHistorySeasonTableResponse history = await new GetHistorySeasonTableHandler(store).HandleAsync(saveId, 1, first);
+            history.Standings.Select(r => (r.AthleteId, r.PositionChange))
+                .ShouldBe(current.Standings.Select(r => (r.AthleteId, r.PositionChange)).ToList());
+            seasonTable.Standings.Select(r => (r.AthleteId, r.PositionChange))
+                .ShouldBe(current.Standings.Select(r => (r.AthleteId, r.PositionChange)).ToList());
+
+            var previousPoints = await context.StageStandings
+                .Where(r => r.SeasonId == season.Id && r.LeagueId == first && r.StageNumber <= 31)
+                .GroupBy(r => r.SaveAthleteId)
+                .Select(g => new { AthleteId = g.Key, Points = g.Sum(r => r.ChampionshipPointsThousandths) })
+                .ToDictionaryAsync(r => r.AthleteId, r => r.Points);
+            foreach (CurrentStandingEntry row in current.Standings)
+            {
+                int points = previousPoints[row.AthleteId];
+                int previousRank = row.SeasonRank + row.PositionChange.ShouldNotBeNull();
+                previousRank.ShouldBeInRange(
+                    previousPoints.Values.Count(p => p > points) + 1,
+                    previousPoints.Values.Count(p => p >= points));
+            }
         }
         finally
         {
             TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    private static async Task AssertMovementAcrossStagesAsync(SaveStore store, GetCurrentStandingsResponse first)
+    {
+        Guid saveId = first.SaveId;
+        int leagueId = first.LeagueId;
+        GetCurrentStandingsHandler standings = new(store);
+        await new CompleteStageForAllLeaguesHandler(store).HandleAsync(saveId).ConfigureAwait(false);
+        GetCurrentStandingsResponse second = await standings.HandleAsync(saveId, leagueId).ConfigureAwait(false);
+        AssertPositionChanges(first, second);
+
+        await new AdvanceRoundHandler(store).HandleAsync(saveId, leagueId).ConfigureAwait(false);
+        GetCurrentStandingsResponse partial = await standings.HandleAsync(saveId, leagueId).ConfigureAwait(false);
+        partial.Standings.ShouldBe(second.Standings);
+
+        await new CompleteStageHandler(store).HandleAsync(saveId, leagueId).ConfigureAwait(false);
+        GetCurrentStandingsResponse third = await standings.HandleAsync(saveId, leagueId).ConfigureAwait(false);
+        AssertPositionChanges(second, third);
+    }
+
+    private static void AssertPositionChanges(GetCurrentStandingsResponse before, GetCurrentStandingsResponse after)
+    {
+        Dictionary<int, int> previousRanks = before.Standings.ToDictionary(r => r.AthleteId, r => r.SeasonRank);
+        after.Standings.ShouldContain(r => r.PositionChange > 0);
+        after.Standings.ShouldContain(r => r.PositionChange < 0);
+        foreach (CurrentStandingEntry row in after.Standings)
+        {
+            row.PositionChange.ShouldBe(previousRanks[row.AthleteId] - row.SeasonRank);
         }
     }
 

@@ -1,0 +1,16 @@
+.league-rank-change {
+  display: block;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.league-rank-change.up {
+  color: var(--ok);
+}
+
+.league-rank-change.down {
+  color: var(--bad);
+}

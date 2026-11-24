@@ -54,6 +54,7 @@ public sealed class SeasonCompletionApiTests
             standingsPayload.CompletedStages.ShouldBe(1);
             standingsPayload.IsFinal.ShouldBeFalse();
             standingsPayload.Standings.Count.ShouldBe(32);
+            standingsPayload.Standings.ShouldAllBe(r => r.PositionChange == null);
 
             // Completed season table does not exist yet.
             using HttpResponseMessage table = await client.GetAsync(
@@ -166,6 +167,7 @@ public sealed class SeasonCompletionApiTests
         int AthleteId,
         string Name,
         int SeasonRank,
+        [property: System.Text.Json.Serialization.JsonRequired] int? PositionChange,
         int TotalChampionshipPointsThousandths,
         int TotalStageScoreThousandths,
         int TotalBaseScoreThousandths,

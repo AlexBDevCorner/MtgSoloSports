@@ -54,6 +54,7 @@ import {
   type MatrixSortKey,
   type StageWindow,
 } from './matrix';
+import { LeagueRank } from './LeagueRank';
 import './StandingsPage.css';
 
 export interface StandingsSelection {
@@ -86,16 +87,7 @@ export function defaultLeagueIdFor(competitions: readonly LeagueRef[]): number |
   return [...competitions].sort((a, b) => a.leagueId - b.leagueId)[0]!.leagueId;
 }
 
-interface TotalsRow {
-  athleteId: number;
-  name: string;
-  seasonRank: number;
-  totalChampionshipPointsThousandths: number;
-  totalStageScoreThousandths: number;
-  roundWins: number;
-  stageWins: number;
-  isChampion: boolean;
-}
+type TotalsRow = HistorySeasonTable['standings'][number];
 
 export function StandingsPage({
   saveId,
@@ -436,20 +428,12 @@ export function StandingsPage({
         !current ||
         current.standings.length === 0 ||
         current.saveId !== saveId ||
+        current.seasonNumber !== seasonNumber ||
         (leagueId !== null && current.leagueId !== leagueId)
       ) {
         return [];
       }
-      return current.standings.map((row) => ({
-        athleteId: row.athleteId,
-        name: row.name,
-        seasonRank: row.seasonRank,
-        totalChampionshipPointsThousandths: row.totalChampionshipPointsThousandths,
-        totalStageScoreThousandths: row.totalStageScoreThousandths,
-        roundWins: row.roundWins,
-        stageWins: row.stageWins,
-        isChampion: row.isChampion,
-      }));
+      return current.standings;
     }
     const table = historyTableState.data;
     // MSS-084: drop stale final tables from the previous season/league/save.
@@ -462,16 +446,7 @@ export function StandingsPage({
     ) {
       return [];
     }
-    return table.standings.map((row) => ({
-      athleteId: row.athleteId,
-      name: row.name,
-      seasonRank: row.seasonRank,
-      totalChampionshipPointsThousandths: row.totalChampionshipPointsThousandths,
-      totalStageScoreThousandths: row.totalStageScoreThousandths,
-      roundWins: row.roundWins,
-      stageWins: row.stageWins,
-      isChampion: row.isChampion,
-    }));
+    return table.standings;
   }, [useCurrentTotals, currentTotalsState.data, historyTableState.data, seasonNumber, leagueId, saveId]);
 
   const totalsByAthlete = useMemo(() => {
@@ -873,8 +848,8 @@ export function StandingsPage({
               </div>
             </dl>
             <p className="muted small">
-              Tables accumulate persisted stage data only. An incomplete stage never
-              contributes placements, points or bonus to either view.
+              Arrows under each rank show places gained or lost since the previous completed
+              stage. Placements, points and bonuses update when a stage finishes.
             </p>
             <p className="muted small">
               {tierLabel} bonus {tierBonusLabel(leagueLevel)} applies to future rounds; earned
@@ -942,7 +917,7 @@ export function StandingsPage({
                       const clinchTitle = clinch ? clinchExplanation(clinch, clinchRemaining) : null;
                       return (
                         <tr key={row.athleteId} className={`zone-row ${zone.cssClass}`}>
-                          <td className="numeric">{totals.seasonRank}</td>
+                          <td className="numeric"><LeagueRank rank={totals.seasonRank} change={totals.positionChange} /></td>
                           <td>
                             <div className="card-cell">
                               {row.imageUrl ? (
@@ -1114,7 +1089,7 @@ export function StandingsPage({
                     {sortedRows.map((row) => (
                       <tr key={row.athleteId}>
                         <td className="numeric sticky sticky-rank">
-                          {row.seasonRank ?? '—'}
+                          <LeagueRank rank={row.seasonRank} change={totalsByAthlete.get(row.athleteId)?.positionChange ?? null} />
                         </td>
                         <td className="sticky sticky-athlete">
                           <div className="card-cell">

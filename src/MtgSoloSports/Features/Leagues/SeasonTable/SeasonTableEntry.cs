@@ -13,4 +13,5 @@ public sealed record SeasonTableEntry(
     int TotalBaseScoreThousandths,
     int StageWins,
     int RoundWins,
-    bool IsChampion);
+    bool IsChampion,
+    int? PositionChange);

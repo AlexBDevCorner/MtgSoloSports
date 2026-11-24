@@ -1,8 +1,7 @@
 namespace MtgSoloSports.Features.History.GetSeasonTable;
 
 /// <summary>
-/// Normalized season-table entry for history views. Built only from the
-/// persisted <c>SeasonStanding</c> summary rows; never decompresses round payloads.
+/// Final season rank and its change since the penultimate stage.
 /// </summary>
 public sealed record HistorySeasonTableEntry(
     int AthleteId,
@@ -13,4 +12,5 @@ public sealed record HistorySeasonTableEntry(
     int TotalBaseScoreThousandths,
     int StageWins,
     int RoundWins,
-    bool IsChampion);
+    bool IsChampion,
+    int? PositionChange);

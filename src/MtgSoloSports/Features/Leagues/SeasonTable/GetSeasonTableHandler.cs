@@ -86,7 +86,9 @@ public sealed class GetSeasonTableHandler
         }
 
         Dictionary<int, string> names = await GetCurrentStandingsHandler.LoadNamesAsync(context, cancellationToken).ConfigureAwait(false);
-        List<SeasonTableEntry> standings = MapEntries(rows, names);
+        Dictionary<int, int> previousRanks = await CumulativeLeagueStandings.LoadPenultimateRanksAsync(
+            context, league, names, cancellationToken).ConfigureAwait(false);
+        List<SeasonTableEntry> standings = MapEntries(rows, names, previousRanks);
         string checksum = ComputeChecksum(rows, names);
         return new GetSeasonTableResponse(
             saveId,
@@ -98,7 +100,8 @@ public sealed class GetSeasonTableHandler
             standings);
     }
 
-    internal static List<SeasonTableEntry> MapEntries(List<SeasonStandingEntity> rows, Dictionary<int, string> names)
+    internal static List<SeasonTableEntry> MapEntries(
+        List<SeasonStandingEntity> rows, Dictionary<int, string> names, Dictionary<int, int> previousRanks)
     {
         List<SeasonTableEntry> standings = new(rows.Count);
         foreach (SeasonStandingEntity row in rows)
@@ -113,7 +116,8 @@ public sealed class GetSeasonTableHandler
                 row.TotalBaseScoreThousandths,
                 row.StageWins,
                 row.RoundWins,
-                row.IsChampion));
+                row.IsChampion,
+                previousRanks[row.SaveAthleteId] - row.SeasonRank));
         }
 
         return standings;

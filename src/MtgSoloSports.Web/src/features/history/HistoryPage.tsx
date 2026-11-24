@@ -5,6 +5,7 @@ import { InfoDisclosure } from '../../shared/ui/InfoDisclosure';
 import { Loading, Notice } from '../../shared/ui/Notice';
 import { formatPoints } from '../../shared/format';
 import { useSaveData } from '../../shared/useSaveData';
+import { LeagueRank } from '../standings/LeagueRank';
 import {
   fetchHistoryCompetitions,
   fetchHistoryRoundReplay,
@@ -670,7 +671,7 @@ export function HistoryPage({
                 <tbody>
                   {seasonTable.standings.map((row) => (
                     <tr key={row.athleteId}>
-                      <td className="numeric">{row.seasonRank}</td>
+                      <td className="numeric"><LeagueRank rank={row.seasonRank} change={row.positionChange} /></td>
                       <td>
                         <AthleteLink saveId={saveId} athleteId={row.athleteId} name={row.name} />
                         {row.isChampion ? <span className="card-sub"> · Champion</span> : null}

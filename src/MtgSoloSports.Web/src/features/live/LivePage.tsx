@@ -7,6 +7,7 @@ import {
   type CurrentStandings,
 } from '../athletes/athleteApi';
 import type { SeasonProgress } from '../dashboard/dashboardApi';
+import { LeagueRank } from '../standings/LeagueRank';
 import { RoundReveal } from '../reveal/RoundReveal';
 import { AthleteLink, Link } from '../routing/router';
 import { savesPath, dashboardPath, standingsLeaguePath, standingsPath } from '../routing/routes';
@@ -608,7 +609,7 @@ export function LivePage({
                     const level = league?.leagueLevel ?? null;
                     return (
                       <tr key={row.athleteId}>
-                        <td className="numeric">{row.seasonRank}</td>
+                        <td className="numeric"><LeagueRank rank={row.seasonRank} change={row.positionChange} /></td>
                         <td>
                           <div className="card-cell">
                             {row.imageUrl ? (

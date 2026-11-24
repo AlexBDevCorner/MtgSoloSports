@@ -10,10 +10,10 @@ namespace MtgSoloSports.Features.History.GetSeasonTable;
 
 /// <summary>
 /// Endpoint -&gt; Handler direct call (no mediator). Reads one historical
-/// season's final table from persisted <c>SeasonStanding</c> rows only. Never
+/// season's final table from persisted standings and compares the penultimate stage. Never
 /// selects round payloads and never decompresses history. Throws
 /// <see cref="HistoryNotFoundException"/> (404) when the season is not yet
-/// finalized. Read-only: no lock, no RNG access, no mutation.
+/// finalized. Reads never mutate the save RNG.
 /// </summary>
 public sealed class GetHistorySeasonTableHandler
 {
@@ -63,7 +63,9 @@ public sealed class GetHistorySeasonTableHandler
 
         ValidateRows(rows, league);
         Dictionary<int, string> names = await GetHistoryStageStandingsHandler.LoadNamesAsync(context, cancellationToken).ConfigureAwait(false);
-        List<HistorySeasonTableEntry> standings = MapEntries(rows, names);
+        Dictionary<int, int> previousRanks = await CumulativeLeagueStandings.LoadPenultimateRanksAsync(
+            context, league, names, cancellationToken).ConfigureAwait(false);
+        List<HistorySeasonTableEntry> standings = MapEntries(rows, names, previousRanks);
         string checksum = GetCurrentStandingsHandler.ComputePersistedChecksum(rows, names);
         return new GetHistorySeasonTableResponse(
             saveId,
@@ -92,7 +94,8 @@ public sealed class GetHistorySeasonTableHandler
         }
     }
 
-    internal static List<HistorySeasonTableEntry> MapEntries(List<SeasonStandingEntity> rows, Dictionary<int, string> names)
+    internal static List<HistorySeasonTableEntry> MapEntries(
+        List<SeasonStandingEntity> rows, Dictionary<int, string> names, Dictionary<int, int> previousRanks)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(names);
@@ -109,7 +112,8 @@ public sealed class GetHistorySeasonTableHandler
                 row.TotalBaseScoreThousandths,
                 row.StageWins,
                 row.RoundWins,
-                row.IsChampion));
+                row.IsChampion,
+                previousRanks[row.SaveAthleteId] - row.SeasonRank));
         }
 
         return standings;

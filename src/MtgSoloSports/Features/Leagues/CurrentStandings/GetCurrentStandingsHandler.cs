@@ -4,7 +4,6 @@ using MtgSoloSports.Features.Simulation.AdvanceRound;
 using MtgSoloSports.Features.Simulation.GlobalStage;
 using MtgSoloSports.Persistence.Saves;
 using MtgSoloSports.Shared;
-using MtgSoloSports.SimulationKernel.Random;
 using MtgSoloSports.SimulationKernel.Rules;
 using MtgSoloSports.SimulationKernel.Seasons;
 
@@ -15,7 +14,7 @@ namespace MtgSoloSports.Features.Leagues.CurrentStandings;
 /// season standings accumulated from persisted stage championship points
 /// (never resimulates). Provisional standings sum completed stages with the
 /// same kernel mathematics as finalization, breaking full ties with a fork of
-/// the versioned save RNG that is discarded (reads never mutate RNG).
+/// the last completed league round's versioned RNG checkpoint.
 /// Completed seasons read persisted final rows so views stay stable.
 /// </summary>
 public sealed class GetCurrentStandingsHandler
@@ -90,7 +89,9 @@ public sealed class GetCurrentStandingsHandler
             .ConfigureAwait(false);
         Dictionary<int, string> names = await LoadNamesAsync(context, cancellationToken).ConfigureAwait(false);
         Dictionary<int, AthleteCardInfo> cards = await LoadCardsAsync(context, cancellationToken).ConfigureAwait(false);
-        List<CurrentStandingEntry> standings = MapPersisted(rows, names, cards);
+        Dictionary<int, int>? previousRanks = rows.Count == 0 ? null :
+            await CumulativeLeagueStandings.LoadPenultimateRanksAsync(context, league, names, cancellationToken).ConfigureAwait(false);
+        List<CurrentStandingEntry> standings = MapPersisted(rows, names, cards, previousRanks);
         string checksum = ComputePersistedChecksum(rows, names);
         return new GetCurrentStandingsResponse(
             saveId,
@@ -129,39 +130,18 @@ public sealed class GetCurrentStandingsHandler
         }
 
         List<List<SeasonStageEntry>> groups = GroupProvisional(stageRows, league, names);
-        Pcg32V1 fork = await ForkRngAsync(context, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<SeasonRankedAthlete> ranked = AccumulateAndRankProvisional(groups, league, rules, fork);
-        Dictionary<int, AthleteCardInfo> cards = await LoadCardsAsync(context, cancellationToken).ConfigureAwait(false);
-        return MapProvisional(saveId, season, league, global, completedStages, ranked, cards);
-    }
+        IReadOnlyList<SeasonRankedAthlete> ranked = await CumulativeLeagueStandings.RankAsync(
+            context, league, groups, rules, cancellationToken).ConfigureAwait(false);
+        Dictionary<int, int>? previousRanks = null;
+        if (completedStages > 1)
+        {
+            IReadOnlyList<SeasonRankedAthlete> previous = await CumulativeLeagueStandings.RankAsync(
+                context, league, groups[..^1], rules, cancellationToken).ConfigureAwait(false);
+            previousRanks = previous.ToDictionary(r => r.AthleteId, r => r.SeasonRank);
+        }
 
-    /// <summary>
-    /// Accumulates and ranks the league's persisted stage standings through
-    /// the pure kernel with the same mathematics as season finalization. The
-    /// kernel's stage invariants (championship points matching the scoring
-    /// table, non-negative scores, rank/roster coverage, round-place shapes)
-    /// throw <see cref="InvalidOperationException"/>; here the inputs are
-    /// persisted stage standings, so an invariant failure means corrupted
-    /// saved rows and must surface in the 500 corruption class (MSS-144),
-    /// never as a client error.
-    /// </summary>
-    internal static IReadOnlyList<SeasonRankedAthlete> AccumulateAndRankProvisional(
-        List<List<SeasonStageEntry>> groups,
-        LeagueEntity league,
-        RulesV1 rules,
-        Pcg32V1 rng)
-    {
-        try
-        {
-            IReadOnlyList<SeasonAthleteTotals> totals = SeasonCalculator.Accumulate(groups, rules);
-            return SeasonCalculator.Rank(totals, rng, rules);
-        }
-        catch (InvalidOperationException ex)
-        {
-            throw new SaveCorruptionException(
-                $"League '{league.Name}' has corrupt stage standings: {ex.Message}",
-                ex);
-        }
+        Dictionary<int, AthleteCardInfo> cards = await LoadCardsAsync(context, cancellationToken).ConfigureAwait(false);
+        return MapProvisional(saveId, season, league, global, completedStages, ranked, cards, previousRanks);
     }
 
     internal static GetCurrentStandingsResponse EmptyResponse(
@@ -247,7 +227,8 @@ public sealed class GetCurrentStandingsHandler
         GlobalStageGate.GlobalStageView global,
         int completedStages,
         IReadOnlyList<SeasonRankedAthlete> ranked,
-        Dictionary<int, AthleteCardInfo>? cards = null)
+        Dictionary<int, AthleteCardInfo> cards,
+        Dictionary<int, int>? previousRanks)
     {
         List<CurrentStandingEntry> standings = new(ranked.Count);
         foreach (SeasonRankedAthlete entry in ranked)
@@ -265,7 +246,8 @@ public sealed class GetCurrentStandingsHandler
                 false,
                 color,
                 colorName,
-                imageUrl));
+                imageUrl,
+                previousRanks?[entry.AthleteId] - entry.SeasonRank));
         }
 
         return new GetCurrentStandingsResponse(
@@ -284,7 +266,8 @@ public sealed class GetCurrentStandingsHandler
     internal static List<CurrentStandingEntry> MapPersisted(
         List<SeasonStandingEntity> rows,
         Dictionary<int, string> names,
-        Dictionary<int, AthleteCardInfo>? cards = null)
+        Dictionary<int, AthleteCardInfo> cards,
+        Dictionary<int, int>? previousRanks)
     {
         List<CurrentStandingEntry> standings = new(rows.Count);
         foreach (SeasonStandingEntity row in rows)
@@ -307,7 +290,8 @@ public sealed class GetCurrentStandingsHandler
                 row.IsChampion,
                 color,
                 colorName,
-                imageUrl));
+                imageUrl,
+                previousRanks?[row.SaveAthleteId] - row.SeasonRank));
         }
 
         return standings;
@@ -372,14 +356,5 @@ public sealed class GetCurrentStandingsHandler
         }
 
         return (0, "Unknown", null);
-    }
-
-    internal static async Task<Pcg32V1> ForkRngAsync(SaveDbContext context, CancellationToken cancellationToken)
-    {
-        RngStateEntity row = await context.RngStates
-            .AsNoTracking()
-            .SingleAsync(e => e.Id == 1, cancellationToken)
-            .ConfigureAwait(false);
-        return Pcg32V1.Restore(row.ToState());
     }
 }

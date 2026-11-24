@@ -136,6 +136,7 @@ export interface HistorySeasonTableEntry {
   athleteId: number;
   name: string;
   seasonRank: number;
+  positionChange: number | null;
   totalChampionshipPointsThousandths: number;
   totalStageScoreThousandths: number;
   totalBaseScoreThousandths: number;

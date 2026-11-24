@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Card } from '../../shared/ui/Card';
 import { Loading, Notice } from '../../shared/ui/Notice';
 import { groupLeaguesByTier } from '../../shared/leagueTiers';
+import { LeagueRank } from '../standings/LeagueRank';
 import {
   careerRecordLabel,
   cupLabel,
@@ -380,7 +381,7 @@ export function DashboardPage({
                 <tbody>
                   {superleagueBoard.top.map((row) => (
                     <tr key={row.athleteId}>
-                      <td className="numeric">{row.seasonRank}</td>
+                      <td className="numeric"><LeagueRank rank={row.seasonRank} change={row.positionChange} /></td>
                       <td>
                         <div className="card-cell">
                           {row.imageUrl ? (
