@@ -284,6 +284,66 @@ public sealed class TypeCupTeamTests
     }
 
     [Fact]
+    public async Task Run_PoolParticipant_CapsReportsDrawsReplaysAndPreservesLeague()
+    {
+        var (store, root) = CreateStore();
+        try
+        {
+            SaveStore.CreationRecord created = await store.CreateAsync("Type Team Pool", 2324UL, 2526UL, UniverseTestCatalog.Build());
+            Guid saveId = created.Detail.SaveId;
+            List<int> ids = await TakeAthletesAsync(store, saveId, 13);
+            List<int> activeIds = ids[..8];
+            List<int> poolIds = ids[8..13];
+            await SetTypesAsync(store, saveId, activeIds[..3], ["Human"]);
+            await SetTypesAsync(store, saveId, activeIds[3..8], ["Wizard"]);
+            await SetTypesAsync(store, saveId, poolIds[..1], ["Human"]);
+            await SetTypesAsync(store, saveId, poolIds[1..5], ["PoolOnly"]);
+            int seasonTwoId = await CreateEvenSeasonAsync(store, saveId, 2, activeIds, poolIds);
+
+            SelectTypeCupTeamsResponse allocation = await new SelectTypeCupTeamsHandler(store)
+                .HandleAsync(saveId, sourceSeasonNumber: 2);
+            allocation.TeamCount.ShouldBe(3);
+            int poolHuman = poolIds[0];
+            allocation.Teams.Single(t => string.Equals(t.CreatureType, "Human", StringComparison.Ordinal))
+                .Members.Select(m => m.SaveAthleteId).ShouldContain(poolHuman);
+
+            (int stages, int seasons, int rounds, long lifetime, long effective, long championship, ulong rng) =
+                await CapturePreservationAsync(store, saveId);
+            RunTypeCupTeamResponse response = await new RunTypeCupTeamHandler(store)
+                .HandleAsync(saveId, sourceSeasonNumber: 2);
+
+            response.TeamCount.ShouldBe(3);
+            response.Legs.Select(l => l.AthleteId).ShouldContain(poolHuman);
+            await AssertFullHistoryAsync(
+                store, saveId, response, seasonTwoId, stages, seasons, rounds, lifetime, effective, championship, rng);
+
+            var report = await new MtgSoloSports.Features.Cups.GetTypeCupSelectionReport.GetTypeCupSelectionReportHandler(store)
+                .HandleAsync(saveId, sourceSeasonNumber: 2);
+            var poolCandidate = report.Teams
+                .SelectMany(t => t.Ranking)
+                .Single(c => c.AthleteId == poolHuman);
+            poolCandidate.Selected.ShouldBeTrue();
+            poolCandidate.SourceLeagueName.ShouldBe("Pool");
+            poolCandidate.SourceLeagueLevel.ShouldBeNull();
+            poolCandidate.UnadjustedPerformanceThousandths.ShouldBe(0);
+            poolCandidate.UnadjustedFormAggregate.ShouldBe(0);
+
+            using SaveDbContext context = store.OpenDbContext(saveId);
+            SaveAthleteEntity cappedPoolAthlete = await context.SaveAthletes.SingleAsync(e => e.Id == poolHuman);
+            cappedPoolAthlete.TypeCupNationality.ShouldBe("Human");
+            SeasonEntity source = await context.Seasons.AsNoTracking().SingleAsync(e => e.SeasonNumber == 2);
+            List<SeasonMembershipEntity> memberships = await context.SeasonMemberships.AsNoTracking()
+                .Where(e => e.SeasonId == source.Id).ToListAsync();
+            memberships.Where(m => poolIds.Contains(m.SaveAthleteId)).ShouldAllBe(m => m.LeagueId == null);
+            memberships.Where(m => activeIds.Contains(m.SaveAthleteId)).ShouldAllBe(m => m.LeagueId != null);
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
     public async Task Nationality_CanNeverChange_InLaterTypeCups()
     {
         var (store, root) = CreateStore();

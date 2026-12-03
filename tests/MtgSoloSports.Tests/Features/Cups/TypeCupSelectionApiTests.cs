@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using MtgSoloSports.Features.Cups.GetTypeCupSelection;
 using MtgSoloSports.Features.Cups.GetTypeCupSelectionReport;
 using MtgSoloSports.Features.Cups.SelectTypeCupTeams;
+using MtgSoloSports.Features.Cups.TypeCupEligibility;
 using MtgSoloSports.Persistence.Saves;
 using MtgSoloSports.SimulationKernel.FixedPoint;
 using MtgSoloSports.Tests.Features.Universe;
@@ -18,27 +19,98 @@ namespace MtgSoloSports.Tests.Features.Cups;
 public sealed class TypeCupSelectionApiTests
 {
     [Fact]
-    public async Task Select_EvenSeason_PersistsTeams_OnlyActive_WithoutCapping()
+    public async Task Select_EvenSeason_IncludesPoolAndPoolOnlyType_WithoutCapping()
     {
         var (store, root) = CreateStore();
         try
         {
-            SaveStore.CreationRecord created = await store.CreateAsync("Type Cup Active", 1111UL, 2222UL, UniverseTestCatalog.Build());
+            SaveStore.CreationRecord created = await store.CreateAsync("Type Cup Pool", 1111UL, 2222UL, UniverseTestCatalog.Build());
             Guid saveId = created.Detail.SaveId;
 
             (List<int> activeIds, List<int> poolIds, int seasonTwoId) =
                 await SetupActivePoolSeasonAsync(store, saveId);
 
             SelectTypeCupTeamsHandler handler = new(store);
+            SelectTypeCupTeamsResponse preview = await handler.PreviewAsync(saveId, sourceSeasonNumber: 2);
             SelectTypeCupTeamsResponse response = await handler.HandleAsync(saveId, sourceSeasonNumber: 2);
 
-            AssertActiveAllocation(response, activeIds, poolIds, seasonTwoId);
+            AssertPoolAllocation(response, poolIds, seasonTwoId);
+            AssertSameRoster(preview, response);
             await AssertScoresAndRatingsAsync(response);
             await AssertNotCappedAsync(store, saveId, response, seasonTwoId);
             await AssertQueryMatchesAsync(store, saveId, response);
 
             await Should.ThrowAsync<SelectTypeCupTeamsConflictException>(
                 () => handler.HandleAsync(saveId, sourceSeasonNumber: 2));
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task Select_PreActivationSource_KeepsLeagueOnlyEligibility()
+    {
+        var (store, root) = CreateStore();
+        try
+        {
+            SaveStore.CreationRecord created = await store.CreateAsync("Type Cup Pre Activation", 1111UL, 2222UL, UniverseTestCatalog.Build());
+            Guid saveId = created.Detail.SaveId;
+
+            (List<int> activeIds, List<int> poolIds, _) =
+                await SetupActivePoolSeasonAsync(store, saveId);
+            await SetPoolEligibilityFromAsync(store, saveId, 4);
+
+            SelectTypeCupTeamsResponse response = await new SelectTypeCupTeamsHandler(store)
+                .HandleAsync(saveId, sourceSeasonNumber: 2);
+
+            response.TeamCount.ShouldBe(2);
+            response.TotalSelected.ShouldBe(8);
+            HashSet<int> selected = response.Teams.SelectMany(t => t.Members).Select(m => m.SaveAthleteId).ToHashSet();
+            selected.ShouldBe(activeIds.ToHashSet());
+            foreach (int id in poolIds)
+            {
+                selected.Contains(id).ShouldBeFalse();
+            }
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task Select_PoolAthleteJoinsMixedSquad_AndPoolOnlyTypeFieldsTeam()
+    {
+        var (store, root) = CreateStore();
+        try
+        {
+            SaveStore.CreationRecord created = await store.CreateAsync("Type Cup Mixed", 3131UL, 4141UL, UniverseTestCatalog.Build());
+            Guid saveId = created.Detail.SaveId;
+            List<int> ids = await TakeAthletesAsync(store, saveId, 13);
+            List<int> humanActives = ids[..3];
+            List<int> wizardActives = ids[3..8];
+            int poolHuman = ids[8];
+            List<int> poolOnly = ids[9..13];
+            await SetTypesAsync(store, saveId, humanActives, ["Human"]);
+            await SetTypesAsync(store, saveId, wizardActives, ["Wizard"]);
+            await SetTypesAsync(store, saveId, [poolHuman], ["Human"]);
+            await SetTypesAsync(store, saveId, poolOnly, ["PoolOnly"]);
+            await CreateEvenSeasonAsync(store, saveId, ids[..8], ids[8..13]);
+
+            SelectTypeCupTeamsResponse response = await new SelectTypeCupTeamsHandler(store)
+                .HandleAsync(saveId, sourceSeasonNumber: 2);
+
+            response.TeamCount.ShouldBe(3);
+            TypeCupTeamResult human = response.Teams.Single(t => string.Equals(t.CreatureType, "Human", StringComparison.Ordinal));
+            human.Members.Select(m => m.SaveAthleteId).OrderBy(id => id)
+                .ShouldBe(humanActives.Append(poolHuman).OrderBy(id => id));
+            TypeCupTeamResult poolTeam = response.Teams.Single(t => string.Equals(t.CreatureType, "PoolOnly", StringComparison.Ordinal));
+            poolTeam.Members.Select(m => m.SaveAthleteId).OrderBy(id => id).ShouldBe(poolOnly.OrderBy(id => id));
+
+            HashSet<int> selected = response.Teams.SelectMany(t => t.Members).Select(m => m.SaveAthleteId).ToHashSet();
+            selected.Count.ShouldBe(12);
         }
         finally
         {
@@ -372,25 +444,32 @@ public sealed class TypeCupSelectionApiTests
         return (activeIds, poolIds, seasonTwoId);
     }
 
-    private static void AssertActiveAllocation(
-        SelectTypeCupTeamsResponse response, List<int> activeIds, List<int> poolIds, int seasonTwoId)
+    private static void AssertPoolAllocation(
+        SelectTypeCupTeamsResponse response, List<int> poolIds, int seasonTwoId)
     {
         response.SourceSeasonNumber.ShouldBe(2);
         response.SourceSeasonId.ShouldBe(seasonTwoId);
-        response.TeamCount.ShouldBe(2);
-        response.TotalSelected.ShouldBe(8);
-        response.Teams.Count.ShouldBe(2);
+        response.TeamCount.ShouldBe(3);
+        response.TotalSelected.ShouldBe(12);
+        response.Teams.Count.ShouldBe(3);
 
         HashSet<int> selected = response.Teams.SelectMany(t => t.Members).Select(m => m.SaveAthleteId).ToHashSet();
-        selected.Count.ShouldBe(8);
-        foreach (int id in activeIds)
-        {
-            selected.Contains(id).ShouldBeTrue();
-        }
+        selected.Count.ShouldBe(12);
+        TypeCupTeamResult poolTeam = response.Teams.Single(t => string.Equals(t.CreatureType, "PoolOnly", StringComparison.Ordinal));
+        poolTeam.Members.Select(m => m.SaveAthleteId).OrderBy(id => id).ShouldBe(poolIds[1..5].OrderBy(id => id));
+    }
 
-        foreach (int id in poolIds)
+    private static void AssertSameRoster(SelectTypeCupTeamsResponse preview, SelectTypeCupTeamsResponse selected)
+    {
+        preview.SourceSeasonNumber.ShouldBe(selected.SourceSeasonNumber);
+        preview.TeamCount.ShouldBe(selected.TeamCount);
+        preview.TotalSelected.ShouldBe(selected.TotalSelected);
+        preview.Teams.Select(t => t.CreatureType).ShouldBe(selected.Teams.Select(t => t.CreatureType).ToList());
+        foreach (TypeCupTeamResult team in preview.Teams)
         {
-            selected.Contains(id).ShouldBeFalse();
+            TypeCupTeamResult committed = selected.Teams.Single(t => string.Equals(t.CreatureType, team.CreatureType, StringComparison.Ordinal));
+            team.Members.Select(m => (m.SaveAthleteId, m.SelectionRank)).OrderBy(m => m.SaveAthleteId)
+                .ShouldBe(committed.Members.Select(m => (m.SaveAthleteId, m.SelectionRank)).OrderBy(m => m.SaveAthleteId));
         }
     }
 
@@ -450,7 +529,7 @@ public sealed class TypeCupSelectionApiTests
         List<TypeCupSelectionEntity> rows = await context.TypeCupSelections
             .Where(e => e.SourceSeasonId == seasonTwoId)
             .ToListAsync().ConfigureAwait(false);
-        rows.Count.ShouldBe(8);
+        rows.Count.ShouldBe(response.TotalSelected);
     }
 
     private static async Task AssertQueryMatchesAsync(
@@ -616,6 +695,17 @@ public sealed class TypeCupSelectionApiTests
                 });
             }
         }
+    }
+
+    private static async Task SetPoolEligibilityFromAsync(SaveStore store, Guid saveId, int effectiveFrom)
+    {
+        using SaveDbContext context = store.OpenDbContext(saveId);
+        TypeCupPoolEligibilityActivationEntity activation = await context.TypeCupPoolEligibilityActivations
+            .SingleAsync(e => e.Id == TypeCupPoolEligibilityLifecycle.ActivationId)
+            .ConfigureAwait(false);
+        activation.EffectiveFromSeasonNumber = effectiveFrom;
+        await context.SaveChangesAsync().ConfigureAwait(false);
+        store.InvalidateMigrationVerified(saveId);
     }
 
     private static async Task MarkSeasonCompleteAsync(SaveStore store, Guid saveId, int seasonNumber)

@@ -17,8 +17,8 @@ public sealed class ColorCupTeamStepTests
     /// score Super > F1 > F2 > F3, so the selected 32 differ from the raw-points field).
     /// MSS-096 re-captured for career-prestige selection (shared Career Leaders points
     /// through the source season replace win-only prestige; RNG chain unchanged).
-    /// MSS-097 re-captured for active-only selection (pool athletes never qualify,
-    /// matching the Type Cup, so the selected 32 differ from the all-save field).
+    /// MSS-097 re-captured for active-only Color Cup selection (pool athletes never
+    /// qualify there, so the selected 32 differ from the all-save field).
     /// MSS-105 re-captured for 35/30/20/5/10 selection with Chaos form (RNG chain unchanged).
     /// </summary>
     [Fact]
