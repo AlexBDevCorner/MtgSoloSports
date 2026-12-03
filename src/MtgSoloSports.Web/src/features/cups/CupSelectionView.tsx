@@ -201,7 +201,7 @@ export function CupSelectionView({
               <p className="muted small">
                 {selection === 'color-cup-selection'
                   ? 'Every athlete is rated within its sporting color; the top four of each color make the squad.'
-                  : 'Every active athlete is rated; each creature type that can field four athletes gets a team.'}
+                  : 'Every eligible athlete is rated — league members and, once enabled, common-pool athletes; each creature type that can field four gets a team.'}
               </p>
               <div className="live-buttons">
                 <button
@@ -245,7 +245,7 @@ export function CupSelectionView({
               <p className="muted small">
                 {selection === 'color-cup-selection'
                   ? 'Each part is measured against the other athletes of the same sporting color. Ties fall to bonus, then season, form, chaos, prestige and name.'
-                  : 'Each part is measured against every active athlete. A capped athlete can only play for its type; the others go where they rank best, as long as the most full teams take part.'}
+                  : 'Each part is measured against every eligible athlete. A capped athlete can only play for its type; the others go where they rank best, as long as the most full teams take part.'}
               </p>
               <p className="muted small">
                 Season performance and recent form are adjusted by competition strength (Superleague ×1.00, Feeder

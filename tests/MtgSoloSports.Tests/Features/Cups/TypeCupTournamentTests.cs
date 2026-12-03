@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
@@ -17,6 +18,7 @@ using MtgSoloSports.SimulationKernel.Rules;
 using MtgSoloSports.Tests.Features.Universe;
 using Shouldly;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace MtgSoloSports.Tests.Features.Cups;
 
@@ -30,6 +32,13 @@ namespace MtgSoloSports.Tests.Features.Cups;
 /// </summary>
 public sealed class TypeCupTournamentTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public TypeCupTournamentTests(ITestOutputHelper output)
+    {
+        _output = output;
+    }
+
     public static TheoryData<int, int[], int[]> TournamentShapes()
     {
         var data = new TheoryData<int, int[], int[]>();
@@ -38,6 +47,7 @@ public sealed class TypeCupTournamentTests
         data.Add(64, [32, 32], [16, 16]);
         data.Add(65, [22, 22, 21], [10, 10, 10]);
         data.Add(97, [25, 24, 24, 24], [8, 8, 8, 8]);
+        data.Add(123, [31, 31, 31, 30], [8, 8, 8, 8]);
         return data;
     }
 
@@ -96,7 +106,11 @@ public sealed class TypeCupTournamentTests
         try
         {
             Guid saveId = await SetupFieldAsync(store, teamCount, 51000UL + (ulong)teamCount, 51100UL + (ulong)teamCount);
-            await SelectAsync(store, saveId);
+            Stopwatch selection = Stopwatch.StartNew();
+            SelectTypeCupTeamsResponse allocation = await SelectAsync(store, saveId);
+            selection.Stop();
+            _output.WriteLine($"Type Cup selection for {allocation.TeamCount} teams took {selection.ElapsedMilliseconds} ms.");
+            allocation.TeamCount.ShouldBe(teamCount);
             await DrawAsync(store, saveId);
             RunTypeCupTeamResponse response = await RunAsync(store, saveId);
             response.TeamCount.ShouldBe(32);

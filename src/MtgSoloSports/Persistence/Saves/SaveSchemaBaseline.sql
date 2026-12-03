@@ -1,4 +1,4 @@
--- save-schema-baseline-through: 20261105000000_AddColorCupIndividualFormat
+-- save-schema-baseline-through: 20261203151623_AddTypeCupPoolEligibility
 CREATE TABLE "AthleteCareers" (
     "Id" INTEGER NOT NULL CONSTRAINT "PK_AthleteCareers" PRIMARY KEY AUTOINCREMENT,
     "SaveAthleteId" INTEGER NOT NULL,
@@ -387,6 +387,12 @@ CREATE TABLE "StoryEvents" (
     "SeasonNumber" INTEGER NOT NULL,
     "StageNumber" INTEGER NULL,
     "ContextJson" TEXT NOT NULL
+);
+CREATE TABLE "TypeCupPoolEligibilityActivations" (
+    "Id" INTEGER NOT NULL CONSTRAINT "PK_TypeCupPoolEligibilityActivations" PRIMARY KEY,
+    "EffectiveFromSeasonNumber" INTEGER NOT NULL,
+    "EligibilityVersion" INTEGER NOT NULL,
+    CONSTRAINT "CK_TypeCupPoolEligibilityActivations_SingleRow" CHECK ("Id" = 1)
 );
 CREATE TABLE "TypeCupSelections" (
     "Id" INTEGER NOT NULL CONSTRAINT "PK_TypeCupSelections" PRIMARY KEY AUTOINCREMENT,

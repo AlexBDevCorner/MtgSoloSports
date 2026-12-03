@@ -4,7 +4,9 @@ namespace MtgSoloSports.Features.Cups.SelectTypeCupTeams;
 /// Persisted Type Cup team allocation for one completed even source season:
 /// one four-athlete team per participating creature type, ordered #1..#4.
 /// There is no artificial team limit; types that cannot field four distinct
-/// currently active athletes do not participate. Persisting this allocation
+/// eligible athletes do not participate. Eligibility includes common-pool
+/// source-season members once the persisted MSS-159 boundary covers the source
+/// season. Persisting this allocation
 /// never sets permanent nationality; nationality becomes permanent only when
 /// an athlete actually participates (a later slice).
 /// </summary>

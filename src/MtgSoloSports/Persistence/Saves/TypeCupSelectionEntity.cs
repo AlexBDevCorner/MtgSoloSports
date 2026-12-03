@@ -4,8 +4,9 @@ namespace MtgSoloSports.Persistence.Saves;
 /// One persisted Type Cup team allocation row per selected athlete per completed
 /// even source season (MSS-026 persists only the allocation, no Cup simulation).
 /// Each participating creature type fields exactly one team of four distinct
-/// currently active athletes ordered #1..#4 by final selection rating; types that
-/// cannot field four do not participate and there is no artificial team limit.
+/// eligible athletes (league or, once activated, common-pool source-season
+/// members) ordered #1..#4 by final selection rating; types that cannot field
+/// four do not participate and there is no artificial team limit.
 /// Raw inputs plus globally normalized components plus the final rating plus the
 /// athlete's rank within its creature type are stored so the user can understand
 /// why an athlete was chosen without recomputing history. Rebuildable from

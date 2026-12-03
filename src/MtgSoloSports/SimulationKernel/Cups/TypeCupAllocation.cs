@@ -5,8 +5,9 @@ namespace MtgSoloSports.SimulationKernel.Cups;
 
 /// <summary>
 /// Pure deterministic Type Cup team allocation (Game Rules §15, Technical Design §17).
-/// Every creature type capable of fielding four distinct currently active athletes
-/// may participate; there is no artificial team limit and each type fields at most
+/// Every creature type capable of fielding four distinct eligible athletes
+/// (source-season league or, once activated, common-pool members) may participate;
+/// there is no artificial team limit and each type fields at most
 /// one team of four. Capped athletes may represent only their permanent nationality;
 /// uncapped athletes may initially represent any printed creature type and prefer
 /// the type where they rank higher (for example #1 Wizard over #4 Human).

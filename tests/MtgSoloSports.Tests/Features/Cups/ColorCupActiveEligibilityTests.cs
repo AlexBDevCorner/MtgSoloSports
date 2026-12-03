@@ -13,8 +13,9 @@ using Xunit;
 namespace MtgSoloSports.Tests.Features.Cups;
 
 /// <summary>
-/// MSS-097: Color Cup squad eligibility is source-season active-only, matching the Type Cup.
-/// Pool athletes cannot qualify even with high bonus or career prestige.
+/// MSS-097: Color Cup squad eligibility is source-season active-only.
+/// Pool athletes cannot qualify even with high bonus or career prestige;
+/// Type Cup Pool eligibility is governed separately by MSS-159.
 /// </summary>
 public sealed class ColorCupActiveEligibilityTests
 {

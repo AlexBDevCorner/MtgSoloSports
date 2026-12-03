@@ -267,7 +267,7 @@ for the whole phase in both modes. Round-by-round play:
 
 Calculate the versioned Cup selection formula with fixed-point normalized values (MSS-105: 35/30/20/5/10 with Chaos form; legacy saves keep 35/30/25/10 until MSS-132 activation). Effective bonus is accumulated career advantage; completed-season performance and recent form are current results adjusted by current competition strength. Recent form uses exactly the completed source season's final ten league stages with simple increasing recency weights 1..10. Career-prestige constants belong in the save rules snapshot and can be calibrated before rules v1 is frozen for production saves.
 
-Competition strength (MSS-064, Rules v2): Superleague 1000, Feeder 1 800, Feeder 2 600, Feeder 3 400 permille, stored in every tiered snapshot and validated as Super > F1 > F2 > F3 > 0. The softer factor deliberately avoids counting tier strength three times at bonus severity. One shared pure `SimulationKernel/Cups/CupSelectionMetrics` component resolves the explicit persisted league level (never league-name parsing) and scales performance (`points × factor / 1000`) and form (final-ten weighted aggregate × factor / 1000) with checked truncation. Candidates are source-season active athletes only (MSS-097, matching the Type Cup); pool never participates. Active requires a complete final window (generalized from `StagesPerSeason`/`RecentFormStageCount`) or selection aborts. Both Color and Type Cup use the same raw calculation; normalization (per-color vs global) is unchanged while the outer weights are versioned per source season (MSS-132).
+Competition strength (MSS-064, Rules v2): Superleague 1000, Feeder 1 800, Feeder 2 600, Feeder 3 400 permille, stored in every tiered snapshot and validated as Super > F1 > F2 > F3 > 0. The softer factor deliberately avoids counting tier strength three times at bonus severity. One shared pure `SimulationKernel/Cups/CupSelectionMetrics` component resolves the explicit persisted league level (never league-name parsing) and scales performance (`points × factor / 1000`) and form (final-ten weighted aggregate × factor / 1000) with checked truncation. Color Cup candidates are source-season active athletes only (MSS-097); pool never participates there. Active requires a complete final window (generalized from `StagesPerSeason`/`RecentFormStageCount`) or selection aborts. Type Cup uses the same metrics but, from the MSS-159 boundary, also considers common-pool source-season members; their null league level yields zero raw performance and form while historical bonus, Chaos form and career prestige still apply. Both Color and Type Cup use the same raw calculation; normalization (per-color vs global) is unchanged while the outer weights are versioned per source season (MSS-132).
 
 MSS-132 activation: a small save-specific `CupSelectionFormulaActivations` single-row record (`EffectiveFromSeasonNumber`, `FormulaVersion = 1`) plus shared `Features/Cups/SelectionFormula/CupSelectionFormulaLifecycle` resolution used by both Cup selectors and their report/read paths. The original snapshot stays intact; only the five outer weights change at activation (legacy 350/300/250/0/100 before, current 350/300/200/50/100 at or past activation). Effective rules are cloned per source season via the versioned snapshot documents (`with` weights, same version/core), so pure kernel signatures keep working and save/version resolution stays outside `SimulationKernel`. Lifecycle `NextActionDetail` for pending Color selection reflects the effective weights (never hard-coded new for legacy); `GetSeasonStatus`/`AdvanceToNextEvent` expose the boundary plus effective weights and the Dashboard shows the scheduled formula with its effective season.
 
@@ -307,6 +307,36 @@ before), with v2
 strength explanation per candidate. `GET /api/saves/{saveId}/cups/type/selection-report?sourceSeason=` adds a
 reason per member: `Capped`, `OnlyType`, `BestRank` or `Balanced` (placed away
 from its best-ranked type so the most teams take part).
+
+### Common-pool eligibility (MSS-159)
+
+The Type Cup candidate query reads the source season's `SeasonMemberships`
+directly, never the current successor, so a prepared but unstarted season is
+irrelevant. League rows are always candidates; rows with `LeagueId == null`
+join the same candidate set once the edition's source season is at or past the
+persisted activation. Duplicate memberships, unknown athletes and invalid
+league references still abort rather than being repaired silently.
+
+A save-specific single-row `TypeCupPoolEligibilityActivations` record
+(`EffectiveFromSeasonNumber`, `EligibilityVersion = 1`) is resolved by the
+shared `Features/Cups/TypeCupEligibility/TypeCupPoolEligibilityLifecycle`.
+New saves seed `EffectiveFrom = 1`. An initialized save backfills to the first
+even source season after `SaveMetadata.CurrentSeason`, so the currently
+started source season keeps its policy and a prepared but unstarted successor
+counts as future. The activation is independent of the Chaos and MSS-132
+selection-formula records; changing it consumes no sporting RNG and never
+rewrites the rules snapshot. `SelectTypeCupTeamsHandler` uses the same
+activation for preview, direct selection and lifecycle-driven selection, so
+the persisted roster is identical across those paths.
+
+Pool candidates reuse `CupSelectionMetrics` with a null league level: raw
+source-season performance and recent form are exactly zero, while historical
+bonus/decay, source-season Chaos form and career prestige load through the
+normal paths. The expanded candidate set feeds the existing deterministic
+maximum-team allocation and report; there is no separate Pool quota or draw.
+Selection still never sets permanent nationality; the runner caps actual
+participants exactly as for league athletes, and no league standings, points,
+promotion or bonus are written.
 
 ### Scalable tournament format (MSS-061, MSS-071 wildcards)
 

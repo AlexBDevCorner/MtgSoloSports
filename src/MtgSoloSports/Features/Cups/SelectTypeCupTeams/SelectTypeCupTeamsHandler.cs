@@ -11,10 +11,11 @@ namespace MtgSoloSports.Features.Cups.SelectTypeCupTeams;
 /// <summary>
 /// Endpoint -&gt; Handler direct call (no mediator). Allocates deterministic
 /// four-athlete creature-type teams for one completed even source season (Game
-/// Rules §15, Technical Design §17). Eligible candidates are currently active
-/// athletes only (source-season membership with a league); common-pool athletes
-/// never participate. Capped athletes may represent only their permanent Type
-/// Cup nationality; uncapped athletes may initially represent any printed
+/// Rules §15, Technical Design §17). Eligible candidates have a valid
+/// source-season membership: league members always, plus common-pool athletes
+/// (membership with no league) once the persisted MSS-159 eligibility boundary
+/// covers the source season. Capped athletes may represent only their permanent
+/// Type Cup nationality; uncapped athletes may initially represent any printed
 /// creature type and prefer the type where they rank higher (for example #1
 /// Wizard over #4 Human). A deterministic exact maximum-cardinality global
 /// allocation with backtracking maximizes the number of valid
@@ -23,7 +24,7 @@ namespace MtgSoloSports.Features.Cups.SelectTypeCupTeams;
 /// there is no artificial maximum. Ratings reuse the 35/30/20/5/10 Cup formula
 /// (effective bonus, completed-season performance, recent form over the latest
 /// ten league stages weighted 1..10 oldest-newest, Chaos form, career prestige)
-/// normalized globally across active candidates with fixed-point integer-only
+/// normalized globally across the expanded candidate set with fixed-point integer-only
 /// math and no sporting RNG. Persists one row per allocated athlete with raw inputs plus
 /// normalized components plus final rating plus selection/type ranks in one
 /// transaction. Persisting the allocation never sets
@@ -113,7 +114,10 @@ public sealed partial class SelectTypeCupTeamsHandler
         CupSelectionFormulaActivationEntity previewActivation =
             await SelectionFormula.CupSelectionFormulaLifecycle.LoadActivationAsync(context, cancellationToken).ConfigureAwait(false);
         RulesV1 previewEffective = SelectionFormula.CupSelectionFormulaLifecycle.ToEffectiveRules(rules, previewActivation, source.SeasonNumber);
-        SelectionInputs inputs = await LoadInputsAsync(context, source, cancellationToken).ConfigureAwait(false);
+        TypeCupPoolEligibilityActivationEntity poolActivation =
+            await TypeCupEligibility.TypeCupPoolEligibilityLifecycle.LoadActivationAsync(context, cancellationToken).ConfigureAwait(false);
+        bool includePool = TypeCupEligibility.TypeCupPoolEligibilityLifecycle.IncludesPool(poolActivation, source.SeasonNumber);
+        SelectionInputs inputs = await LoadInputsAsync(context, source, includePool, cancellationToken).ConfigureAwait(false);
         IReadOnlyDictionary<int, MtgSoloSports.SimulationKernel.Careers.CareerPerformanceScorer.AthleteCareerScore> career =
             await LoadCareerPrestigeAsync(
                 context,
@@ -147,8 +151,11 @@ public sealed partial class SelectTypeCupTeamsHandler
         CupSelectionFormulaActivationEntity activation =
             await SelectionFormula.CupSelectionFormulaLifecycle.EnsureActivationAsync(context, cancellationToken).ConfigureAwait(false);
         RulesV1 effective = SelectionFormula.CupSelectionFormulaLifecycle.ToEffectiveRules(rules, activation, source.SeasonNumber);
+        TypeCupPoolEligibilityActivationEntity poolActivation =
+            await TypeCupEligibility.TypeCupPoolEligibilityLifecycle.EnsureActivationAsync(context, cancellationToken).ConfigureAwait(false);
+        bool includePool = TypeCupEligibility.TypeCupPoolEligibilityLifecycle.IncludesPool(poolActivation, source.SeasonNumber);
 
-        SelectionInputs inputs = await LoadInputsAsync(context, source, cancellationToken).ConfigureAwait(false);
+        SelectionInputs inputs = await LoadInputsAsync(context, source, includePool, cancellationToken).ConfigureAwait(false);
         IReadOnlyDictionary<int, MtgSoloSports.SimulationKernel.Careers.CareerPerformanceScorer.AthleteCareerScore> career =
             await LoadCareerPrestigeAsync(
                 context,
@@ -234,9 +241,10 @@ public sealed partial class SelectTypeCupTeamsHandler
     internal static async Task<SelectionInputs> LoadInputsAsync(
         SaveDbContext context,
         SeasonEntity source,
+        bool includePool,
         CancellationToken cancellationToken)
     {
-        List<SaveAthleteEntity> active = await LoadActiveAthletesAsync(context, source, cancellationToken).ConfigureAwait(false);
+        List<SaveAthleteEntity> active = await LoadActiveAthletesAsync(context, source, includePool, cancellationToken).ConfigureAwait(false);
         Dictionary<int, int> seasonNumbers = await LoadSeasonNumbersAsync(context, source, cancellationToken).ConfigureAwait(false);
         List<StageStandingEntity> stageRows = await LoadStageRowsAsync(context, seasonNumbers, cancellationToken).ConfigureAwait(false);
         Dictionary<int, int> performance = await LoadPerformanceAsync(context, source, cancellationToken).ConfigureAwait(false);
@@ -250,11 +258,16 @@ public sealed partial class SelectTypeCupTeamsHandler
     internal static async Task<List<SaveAthleteEntity>> LoadActiveAthletesAsync(
         SaveDbContext context,
         SeasonEntity source,
+        bool includePool,
         CancellationToken cancellationToken)
     {
+        // The source season's membership rows are authoritative even when a
+        // successor season has already been prepared. Pool rows (null league)
+        // participate only when the saved MSS-159 eligibility boundary covers
+        // this source season.
         List<int> activeIds = await context.SeasonMemberships
             .AsNoTracking()
-            .Where(e => e.SeasonId == source.Id && e.LeagueId != null)
+            .Where(e => e.SeasonId == source.Id && (includePool || e.LeagueId != null))
             .Select(e => e.SaveAthleteId)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
