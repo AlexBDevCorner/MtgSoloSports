@@ -643,8 +643,9 @@ public static class CareerPerformanceLoader
     /// fixed credit per exit stage over the synthetic 5-tier encoding
     /// (Rank 1 = semifinal .. Rank 5 = first stage, FieldSize 5) so no global
     /// 33..1024 rank is fabricated. Pool invites count identically to league
-    /// athletes here; selection eligibility still filters to active athletes
-    /// elsewhere, so Pool inclusion never grants selection rights. Incomplete
+    /// athletes here; Color Cup selection still filters to active league athletes
+    /// while Type Cup eligibility is governed by its own MSS-159 activation.
+    /// Incomplete
     /// editions (no completed Final) contribute nothing, like Type
     /// qualification without a Final; old saves without Chaos tables are empty.
     /// Advancers appear in multiple stage standings but count only once at

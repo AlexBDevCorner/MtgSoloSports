@@ -234,8 +234,7 @@ public sealed class SaveStore
                 .ConfigureAwait(false);
             if (pending.Count == 0)
             {
-                await EnsureChaosActivationAsync(saveId, cancellationToken).ConfigureAwait(false);
-                await EnsureSelectionFormulaActivationAsync(saveId, cancellationToken).ConfigureAwait(false);
+                await EnsureActivationBackfillsAsync(saveId, cancellationToken).ConfigureAwait(false);
                 MarkMigrationVerified(path, saveId);
                 return;
             }
@@ -258,8 +257,7 @@ public sealed class SaveStore
             string rulesAfter = await ReadRulesJsonByPathAsync(path, cancellationToken).ConfigureAwait(false);
             SaveRulesCompatibility.EnsureSnapshotUnchanged(rulesBefore, rulesAfter);
             _ = await ReadDetailAsync(saveId, cancellationToken).ConfigureAwait(false);
-            await EnsureChaosActivationAsync(saveId, cancellationToken).ConfigureAwait(false);
-            await EnsureSelectionFormulaActivationAsync(saveId, cancellationToken).ConfigureAwait(false);
+            await EnsureActivationBackfillsAsync(saveId, cancellationToken).ConfigureAwait(false);
             InvalidateMigrationVerified(saveId);
             MarkMigrationVerified(path, saveId);
         }
@@ -317,6 +315,13 @@ public sealed class SaveStore
         _migrationVerified.TryRemove(saveId, out _);
     }
 
+    private async Task EnsureActivationBackfillsAsync(Guid saveId, CancellationToken cancellationToken)
+    {
+        await EnsureChaosActivationAsync(saveId, cancellationToken).ConfigureAwait(false);
+        await EnsureSelectionFormulaActivationAsync(saveId, cancellationToken).ConfigureAwait(false);
+        await EnsureTypeCupPoolEligibilityActivationAsync(saveId, cancellationToken).ConfigureAwait(false);
+    }
+
     internal async Task EnsureChaosActivationAsync(Guid saveId, CancellationToken cancellationToken)
     {
         // Backfills the single-row Chaos activation for pre-MSS-106 saves: first source
@@ -355,6 +360,32 @@ public sealed class SaveStore
         catch (Microsoft.Data.Sqlite.SqliteException ex) when (SqliteSchemaErrors.IsMissingTable(ex, "CupSelectionFormulaActivations"))
         {
             // Table predates the selection-formula migration; the
+            // pending-migration path applies it before this backfill runs again.
+            // A missing-column or other schema defect is not this condition
+            // and propagates loudly.
+            return;
+        }
+
+        InvalidateMigrationVerified(saveId);
+    }
+
+    internal async Task EnsureTypeCupPoolEligibilityActivationAsync(Guid saveId, CancellationToken cancellationToken)
+    {
+        // Backfills the single-row Type Cup Pool eligibility activation for
+        // pre-MSS-159 saves: first even source season after the currently
+        // started season so that source season keeps its eligibility policy.
+        // New and uninitialized saves already carry EffectiveFrom=1 from
+        // creation. Idempotent; consumes no sporting RNG; never moves the
+        // boundary on retry.
+        using SaveDbContext context = OpenDbContext(saveId);
+        try
+        {
+            _ = await Features.Cups.TypeCupEligibility.TypeCupPoolEligibilityLifecycle
+                .EnsureActivationAsync(context, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (SqliteSchemaErrors.IsMissingTable(ex, "TypeCupPoolEligibilityActivations"))
+        {
+            // Table predates the Pool eligibility migration; the
             // pending-migration path applies it before this backfill runs again.
             // A missing-column or other schema defect is not this condition
             // and propagates loudly.
@@ -527,6 +558,12 @@ public sealed class SaveStore
             Id = Features.Cups.SelectionFormula.CupSelectionFormulaLifecycle.ActivationId,
             EffectiveFromSeasonNumber = InitialSeason,
             FormulaVersion = Features.Cups.SelectionFormula.CupSelectionFormulaLifecycle.FormulaVersion,
+        });
+        context.TypeCupPoolEligibilityActivations.Add(new TypeCupPoolEligibilityActivationEntity
+        {
+            Id = Features.Cups.TypeCupEligibility.TypeCupPoolEligibilityLifecycle.ActivationId,
+            EffectiveFromSeasonNumber = InitialSeason,
+            EligibilityVersion = Features.Cups.TypeCupEligibility.TypeCupPoolEligibilityLifecycle.EligibilityVersion,
         });
 
         foreach (CatalogAthlete athlete in preparation.Selection.Selected)

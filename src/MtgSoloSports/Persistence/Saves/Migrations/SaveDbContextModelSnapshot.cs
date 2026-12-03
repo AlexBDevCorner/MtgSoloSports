@@ -1539,6 +1539,25 @@ namespace MtgSoloSports.Persistence.Saves.Migrations
                     b.ToTable("StoryEvents", (string)null);
                 });
 
+            modelBuilder.Entity("MtgSoloSports.Persistence.Saves.TypeCupPoolEligibilityActivationEntity", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EffectiveFromSeasonNumber")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("EligibilityVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("TypeCupPoolEligibilityActivations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_TypeCupPoolEligibilityActivations_SingleRow", "\"Id\" = 1");
+                        });
+                });
+
             modelBuilder.Entity("MtgSoloSports.Persistence.Saves.TypeCupSelectionEntity", b =>
                 {
                     b.Property<int>("Id")

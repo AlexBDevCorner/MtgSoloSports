@@ -90,6 +90,8 @@ public sealed class SaveDbContext : DbContext
 
     public DbSet<CupSelectionFormulaActivationEntity> CupSelectionFormulaActivations => Set<CupSelectionFormulaActivationEntity>();
 
+    public DbSet<TypeCupPoolEligibilityActivationEntity> TypeCupPoolEligibilityActivations => Set<TypeCupPoolEligibilityActivationEntity>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
@@ -179,6 +181,20 @@ public sealed class SaveDbContext : DbContext
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.EffectiveFromSeasonNumber).IsRequired();
             entity.Property(e => e.FormulaVersion).IsRequired();
+        });
+
+        ConfigureTypeCupPoolEligibilityActivation(modelBuilder);
+    }
+
+    private static void ConfigureTypeCupPoolEligibilityActivation(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<TypeCupPoolEligibilityActivationEntity>(entity =>
+        {
+            entity.ToTable("TypeCupPoolEligibilityActivations", table => table.HasCheckConstraint("CK_TypeCupPoolEligibilityActivations_SingleRow", "\"Id\" = 1"));
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.Property(e => e.EffectiveFromSeasonNumber).IsRequired();
+            entity.Property(e => e.EligibilityVersion).IsRequired();
         });
     }
 
