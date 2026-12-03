@@ -22,7 +22,7 @@ on:
         type: string
       model:
         description: OpenCode Go model
-        default: opencode-go/glm-5.3
+        default: opencode-go/deepseek-v4.1-flash
         type: string
       variant:
         description: OpenCode model reasoning variant
