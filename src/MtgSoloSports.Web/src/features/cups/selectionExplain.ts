@@ -197,7 +197,7 @@ function typeLines(report: SelectionReport, team: SelectionTeam, candidate: Sele
       .join(', ');
     lines.push(`Called up ahead of higher-ranked ${names}.`);
   }
-  lines.push(strengthLine(report, candidate, 'all active athletes'));
+  lines.push(strengthLine(report, candidate, 'all eligible athletes'));
   for (const extra of tierLines(candidate)) {
     lines.push(extra);
   }
