@@ -14,7 +14,7 @@ import type { StoryEventItem } from '../stories/storiesApi';
 import { fetchRecentStories } from '../stories/storiesApi';
 import { fetchCurrentStandings, type CurrentStandingRow } from '../athletes/athleteApi';
 import { fetchHonours, type Honour } from '../records/recordsApi';
-import { fetchHallOfFame, fetchRecords, type HallOfFameLeader, type Records } from '../records/recordsApi';
+import { fetchHallOfFame, fetchRecordSummary, type HallOfFameLeader, type Records } from '../records/recordsApi';
 
 export interface DashboardLeaderBoard {
   leagueId: number;
@@ -58,8 +58,8 @@ export interface DashboardState {
   revision: number;
 }
 
-export function useDashboard(saveId: string | null): DashboardState {
-  const [data, setData] = useState<DashboardData | null>(null);
+export function useDashboard(saveId: string | null, includeOverview: boolean): DashboardState {
+  const [snapshot, setSnapshot] = useState<{ saveId: string; hasOverview: boolean; data: DashboardData } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -67,7 +67,7 @@ export function useDashboard(saveId: string | null): DashboardState {
 
   useEffect(() => {
     if (!saveId) {
-      setData(null);
+      setSnapshot(null);
       setLoading(false);
       setError(null);
       setNotFound(false);
@@ -97,6 +97,14 @@ export function useDashboard(saveId: string | null): DashboardState {
         status = null;
         statusError = apiErrorMessage(failure);
       }
+      if (!includeOverview) {
+        return {
+          detail, progress, status, statusError,
+          rosters: null, stories: [], leaders: [], superleagueComposition: [],
+          recentHonours: [], records: null, hallOfFame: [],
+        };
+      }
+
       let rosters: Season1Leagues | null = null;
       try {
         rosters = await fetchSeason1Leagues(saveId, signal);
@@ -114,16 +122,19 @@ export function useDashboard(saveId: string | null): DashboardState {
       const stories = await loadStories(saveId, signal);
       const { leaders, superleagueComposition } = await loadLeaders(saveId, progress, signal);
       const recentHonours = await loadHonours(saveId, signal);
-      const records = await loadRecords(saveId, signal);
+      const records = await loadRecordSummary(saveId, signal);
       const hallOfFame = await loadHallOfFame(saveId, signal);
       return { detail, progress, rosters, status, statusError, stories, leaders, superleagueComposition, recentHonours, records, hallOfFame };
     })()
       .then((loaded) => {
-        setData(loaded);
+        if (signal.aborted) {
+          return;
+        }
+        setSnapshot({ saveId, hasOverview: includeOverview, data: loaded });
         setLoading(false);
       })
       .catch((failure: unknown) => {
-        if (isAbort(failure)) {
+        if (signal.aborted || isAbort(failure)) {
           return;
         }
         if (failure instanceof ApiError && failure.status === 404) {
@@ -138,8 +149,9 @@ export function useDashboard(saveId: string | null): DashboardState {
     return () => {
       controller.abort();
     };
-  }, [saveId, revision]);
+  }, [saveId, includeOverview, revision]);
 
+  const data = snapshot?.saveId === saveId && (!includeOverview || snapshot.hasOverview) ? snapshot.data : null;
   return {
     data,
     loading,
@@ -224,9 +236,9 @@ async function loadHonours(saveId: string, signal: AbortSignal): Promise<Honour[
   }
 }
 
-async function loadRecords(saveId: string, signal: AbortSignal): Promise<Records | null> {
+async function loadRecordSummary(saveId: string, signal: AbortSignal): Promise<Records | null> {
   try {
-    return await fetchRecords(saveId, signal);
+    return await fetchRecordSummary(saveId, signal);
   } catch (failure) {
     if (isAbort(failure)) {
       throw failure;

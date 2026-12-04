@@ -137,6 +137,10 @@ export async function fetchRecords(
   return fetchJson<Records>(`/api/saves/${saveId}/records`, { signal });
 }
 
+export function fetchRecordSummary(saveId: string, signal?: AbortSignal): Promise<Records> {
+  return fetchJson<Records>(`/api/saves/${saveId}/records?summaryOnly=true`, { signal });
+}
+
 export async function fetchHallOfFame(
   saveId: string,
   take = 20,

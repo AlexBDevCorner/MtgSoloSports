@@ -1171,6 +1171,26 @@ namespace MtgSoloSports.Persistence.Saves.Migrations
                     b.ToTable("Rounds", (string)null);
                 });
 
+            modelBuilder.Entity("MtgSoloSports.Persistence.Saves.RoundRecordProjectionEntity", b =>
+                {
+                    b.Property<string>("Competition")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Partition")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("LastRoundId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("LeadersJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Competition", "Partition");
+
+                    b.ToTable("RoundRecordProjections");
+                });
+
             modelBuilder.Entity("MtgSoloSports.Persistence.Saves.RulesSnapshotEntity", b =>
                 {
                     b.Property<int>("Id")

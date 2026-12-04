@@ -14,86 +14,40 @@ namespace MtgSoloSports.Features.Records;
 
 /// <summary>
 /// Loads scoring-record inputs from authoritative persisted results only.
-/// League round and Cup/Qualifier round maxima decode the immutable compact
-/// round payloads (the same bytes used by exact-round replay); stage and
-/// season totals come from normalized standings without payloads. No RNG,
-/// clock, mutation or resimulation. Corrupt references abort.
+/// Round records use a persisted projection of the immutable replay payloads.
+/// Stage and season totals use normalized standings. Corrupt references abort.
 /// Historical ownership is by persisted athlete id plus persisted
 /// season/league/stage/round/group identity, never by current membership,
 /// so later league/team changes cannot rewrite record ownership.
 /// </summary>
 public static class ScoreRecordLoader
 {
-    internal sealed record ScoringInputs(
-        Dictionary<int, string> AthleteNames,
-        List<ScoreRecordCalculator.LeagueRoundOccurrence> LeagueRounds,
-        List<ScoreRecordCalculator.LeagueStageOccurrence> LeagueStages,
-        List<ScoreRecordCalculator.LeaguePointsOccurrence> LeaguePoints,
-        List<ScoreRecordCalculator.CupIndividualRoundOccurrence> ColourRounds,
-        List<ScoreRecordCalculator.CupIndividualStageOccurrence> ColourStages,
-        List<ScoreRecordCalculator.QualifierRoundOccurrence> QualifierRounds,
-        List<ScoreRecordCalculator.QualifierStageOccurrence> QualifierStages,
-        List<ScoreRecordCalculator.TeamLegRoundOccurrence> ColourLegRounds,
-        List<ScoreRecordCalculator.TeamLegStageOccurrence> ColourLegStages,
-        List<ScoreRecordCalculator.TeamTotalOccurrence> ColourTotals,
-        List<ScoreRecordCalculator.TeamRoundOccurrence> ColourTeamRounds,
-        List<ScoreRecordCalculator.TeamLegRoundOccurrence> TypeLegRounds,
-        List<ScoreRecordCalculator.TeamLegStageOccurrence> TypeLegStages,
-        List<ScoreRecordCalculator.TeamTotalOccurrence> TypeTotals,
-        List<ScoreRecordCalculator.TeamRoundOccurrence> TypeTeamRounds);
-
-    internal static async Task<ScoringInputs> LoadAsync(
+    internal static async Task<IReadOnlyList<ScoreRecordCalculator.ScoringRecordResult>> LoadAsync(
         SaveDbContext context,
         Dictionary<int, string> athleteNames,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(context);
-        ArgumentNullException.ThrowIfNull(athleteNames);
         BaseMaps maps = await LoadBaseMapsAsync(context, cancellationToken).ConfigureAwait(false);
-        LeagueInputs league = await LoadLeagueInputsAsync(context, maps, cancellationToken).ConfigureAwait(false);
-        CupInputs cups = await LoadCupInputsAsync(context, maps, cancellationToken).ConfigureAwait(false);
-        return new ScoringInputs(
-            athleteNames,
-            league.Rounds,
-            league.Stages,
-            league.Points,
-            cups.ColourRounds,
-            cups.ColourStages,
-            cups.QualifierRounds,
-            cups.QualifierStages,
-            cups.ColourLegRounds,
-            cups.ColourLegStages,
-            cups.ColourTotals,
-            cups.ColourTeamRounds,
-            cups.TypeLegRounds,
-            cups.TypeLegStages,
-            cups.TypeTotals,
-            cups.TypeTeamRounds);
+        var roundRecords = await RoundRecordProjection.RefreshAsync(context, maps, athleteNames, cancellationToken).ConfigureAwait(false);
+        var leagueStages = await LoadLeagueStagesAsync(context, maps.SeasonNumbers, maps.Leagues, cancellationToken).ConfigureAwait(false);
+        var leaguePoints = await LoadLeaguePointsAsync(context, maps.SeasonNumbers, maps.Leagues, cancellationToken).ConfigureAwait(false);
+        var colourStages = await LoadColourIndividualStagesAsync(context, cancellationToken).ConfigureAwait(false);
+        var qualifierStages = await LoadQualifierStagesAsync(context, maps.SeasonNumbers, cancellationToken).ConfigureAwait(false);
+        var colourLegStages = await LoadColourLegStagesAsync(context, cancellationToken).ConfigureAwait(false);
+        var colourTotals = await LoadColourTotalsAsync(context, cancellationToken).ConfigureAwait(false);
+        var typeLegStages = await LoadTypeLegStagesAsync(context, cancellationToken).ConfigureAwait(false);
+        var typeTotals = await LoadTypeTotalsAsync(context, cancellationToken).ConfigureAwait(false);
+        return ScoreRecordCalculator.ComputeAll(
+                athleteNames, [], leagueStages, leaguePoints, [], colourStages, [], qualifierStages,
+                [], colourLegStages, colourTotals, [], [], typeLegStages, typeTotals, [])
+            .Select(record => roundRecords.GetValueOrDefault(record.RecordKey, record))
+            .ToList();
     }
 
     internal sealed record BaseMaps(
         Dictionary<int, int> SeasonNumbers,
         Dictionary<int, LeagueInfo> Leagues,
         Dictionary<int, int> AthleteColors);
-
-    internal sealed record LeagueInputs(
-        List<ScoreRecordCalculator.LeagueRoundOccurrence> Rounds,
-        List<ScoreRecordCalculator.LeagueStageOccurrence> Stages,
-        List<ScoreRecordCalculator.LeaguePointsOccurrence> Points);
-
-    internal sealed record CupInputs(
-        List<ScoreRecordCalculator.CupIndividualRoundOccurrence> ColourRounds,
-        List<ScoreRecordCalculator.CupIndividualStageOccurrence> ColourStages,
-        List<ScoreRecordCalculator.QualifierRoundOccurrence> QualifierRounds,
-        List<ScoreRecordCalculator.QualifierStageOccurrence> QualifierStages,
-        List<ScoreRecordCalculator.TeamLegRoundOccurrence> ColourLegRounds,
-        List<ScoreRecordCalculator.TeamLegStageOccurrence> ColourLegStages,
-        List<ScoreRecordCalculator.TeamTotalOccurrence> ColourTotals,
-        List<ScoreRecordCalculator.TeamRoundOccurrence> ColourTeamRounds,
-        List<ScoreRecordCalculator.TeamLegRoundOccurrence> TypeLegRounds,
-        List<ScoreRecordCalculator.TeamLegStageOccurrence> TypeLegStages,
-        List<ScoreRecordCalculator.TeamTotalOccurrence> TypeTotals,
-        List<ScoreRecordCalculator.TeamRoundOccurrence> TypeTeamRounds);
 
     internal static async Task<BaseMaps> LoadBaseMapsAsync(SaveDbContext context, CancellationToken cancellationToken)
     {
@@ -113,55 +67,6 @@ public static class ScoreRecordLoader
             .ToDictionaryAsync(e => e.Id, e => e.SportingColor, cancellationToken)
             .ConfigureAwait(false);
         return new BaseMaps(seasonNumbers, leagues, athleteColors);
-    }
-
-    internal static async Task<LeagueInputs> LoadLeagueInputsAsync(
-        SaveDbContext context,
-        BaseMaps maps,
-        CancellationToken cancellationToken)
-    {
-        List<ScoreRecordCalculator.LeagueStageOccurrence> stages = await LoadLeagueStagesAsync(
-            context, maps.SeasonNumbers, maps.Leagues, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.LeaguePointsOccurrence> points = await LoadLeaguePointsAsync(
-            context, maps.SeasonNumbers, maps.Leagues, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.LeagueRoundOccurrence> rounds = await LoadLeagueRoundsAsync(
-            context, maps.SeasonNumbers, maps.Leagues, cancellationToken).ConfigureAwait(false);
-        return new LeagueInputs(rounds, stages, points);
-    }
-
-    internal static async Task<CupInputs> LoadCupInputsAsync(
-        SaveDbContext context,
-        BaseMaps maps,
-        CancellationToken cancellationToken)
-    {
-        List<ScoreRecordCalculator.CupIndividualRoundOccurrence> colourRounds = await LoadColourIndividualRoundsAsync(
-            context, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.CupIndividualStageOccurrence> colourStages = await LoadColourIndividualStagesAsync(
-            context, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.QualifierRoundOccurrence> qualifierRounds = await LoadQualifierRoundsAsync(
-            context, maps.SeasonNumbers, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.QualifierStageOccurrence> qualifierStages = await LoadQualifierStagesAsync(
-            context, maps.SeasonNumbers, cancellationToken).ConfigureAwait(false);
-        (List<ScoreRecordCalculator.TeamLegRoundOccurrence> ColourLegRounds,
-            List<ScoreRecordCalculator.TeamRoundOccurrence> ColourTeamRounds) colourTeam =
-            await LoadColourTeamRoundsAsync(context, maps.AthleteColors, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.TeamLegStageOccurrence> colourLegStages = await LoadColourLegStagesAsync(
-            context, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.TeamTotalOccurrence> colourTotals = await LoadColourTotalsAsync(
-            context, cancellationToken).ConfigureAwait(false);
-        Dictionary<(int SeasonId, int AthleteId), string> typeTeams = await LoadTypeTeamMapAsync(
-            context, cancellationToken).ConfigureAwait(false);
-        (List<ScoreRecordCalculator.TeamLegRoundOccurrence> TypeLegRounds,
-            List<ScoreRecordCalculator.TeamRoundOccurrence> TypeTeamRounds) typeTeam =
-            await LoadTypeTeamRoundsAsync(context, typeTeams, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.TeamLegStageOccurrence> typeLegStages = await LoadTypeLegStagesAsync(
-            context, cancellationToken).ConfigureAwait(false);
-        List<ScoreRecordCalculator.TeamTotalOccurrence> typeTotals = await LoadTypeTotalsAsync(
-            context, cancellationToken).ConfigureAwait(false);
-        return new CupInputs(
-            colourRounds, colourStages, qualifierRounds, qualifierStages,
-            colourTeam.ColourLegRounds, colourLegStages, colourTotals, colourTeam.ColourTeamRounds,
-            typeTeam.TypeLegRounds, typeLegStages, typeTotals, typeTeam.TypeTeamRounds);
     }
 
     internal sealed record LeagueInfo(int Kind, int SportingColor, string Name);
@@ -230,15 +135,20 @@ public static class ScoreRecordLoader
         return occurrences;
     }
 
-    internal static async Task<List<ScoreRecordCalculator.LeagueRoundOccurrence>> LoadLeagueRoundsAsync(
+    internal static async Task<(int LastRoundId, List<ScoreRecordCalculator.LeagueRoundOccurrence> Occurrences)> LoadLeagueRoundBatchAsync(
         SaveDbContext context,
         Dictionary<int, int> seasonNumbers,
         Dictionary<int, LeagueInfo> leagues,
+        int afterRoundId,
+        int batchSize,
         CancellationToken cancellationToken)
     {
         List<RoundProbe> rows = await context.Rounds
             .AsNoTracking()
-            .Select(e => new RoundProbe(e.SeasonId, e.LeagueId, e.StageNumber, e.RoundNumber, e.PayloadJson))
+            .Where(e => e.Id > afterRoundId)
+            .OrderBy(e => e.Id)
+            .Take(batchSize)
+            .Select(e => new RoundProbe(e.Id, e.SeasonId, e.LeagueId, e.StageNumber, e.RoundNumber, e.PayloadJson))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         List<ScoreRecordCalculator.LeagueRoundOccurrence> occurrences = [];
@@ -278,15 +188,17 @@ public static class ScoreRecordLoader
             }
         }
 
-        return occurrences;
+        return (rows.Count == 0 ? afterRoundId : rows[^1].Id, occurrences);
     }
 
     internal static async Task<List<ScoreRecordCalculator.CupIndividualRoundOccurrence>> LoadColourIndividualRoundsAsync(
         SaveDbContext context,
+        int edition,
         CancellationToken cancellationToken)
     {
         List<CupRoundProbe> rows = await context.ColorCupIndividualRounds
             .AsNoTracking()
+            .Where(e => e.SourceSeasonNumber == edition)
             .Select(e => new CupRoundProbe(e.SourceSeasonNumber, e.RoundNumber, e.PayloadJson))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -328,12 +240,14 @@ public static class ScoreRecordLoader
     internal static async Task<List<ScoreRecordCalculator.QualifierRoundOccurrence>> LoadQualifierRoundsAsync(
         SaveDbContext context,
         Dictionary<int, int> seasonNumbers,
+        int edition,
         CancellationToken cancellationToken)
     {
         // Records track Superleague qualifier feats only; feeder qualifiers are
         // retained via the qualifier-list API without pretending major honours.
         List<QualifierRoundProbe> rows = await context.QualifierRounds
             .AsNoTracking()
+            .Where(e => e.FromSeasonId == edition)
             .Where(e => e.QualifierBoundary == (int)SimulationKernel.Leagues.QualifierBoundary.Superleague)
             .Select(e => new QualifierRoundProbe(e.FromSeasonId, e.ToSeasonId, e.RoundNumber, e.PayloadJson))
             .ToListAsync(cancellationToken)
@@ -408,10 +322,12 @@ public static class ScoreRecordLoader
         List<ScoreRecordCalculator.TeamRoundOccurrence> TeamRounds)> LoadColourTeamRoundsAsync(
         SaveDbContext context,
         Dictionary<int, int> athleteColors,
+        int edition,
         CancellationToken cancellationToken)
     {
         List<TeamRoundProbe> rows = await context.ColorCupTeamRounds
             .AsNoTracking()
+            .Where(e => e.SourceSeasonNumber == edition)
             .Select(e => new TeamRoundProbe(e.SourceSeasonNumber, e.GroupNumber, e.RoundNumber, e.PayloadJson))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -544,10 +460,12 @@ public static class ScoreRecordLoader
 
     internal static async Task<Dictionary<(int SeasonId, int AthleteId), string>> LoadTypeTeamMapAsync(
         SaveDbContext context,
+        int edition,
         CancellationToken cancellationToken)
     {
         List<TypeMapProbe> rows = await context.TypeCupSelections
             .AsNoTracking()
+            .Where(e => e.SourceSeasonId == edition)
             .Select(e => new TypeMapProbe(e.SourceSeasonId, e.SaveAthleteId, e.CreatureType))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -570,10 +488,12 @@ public static class ScoreRecordLoader
         List<ScoreRecordCalculator.TeamRoundOccurrence> TeamRounds)> LoadTypeTeamRoundsAsync(
         SaveDbContext context,
         Dictionary<(int SeasonId, int AthleteId), string> typeTeams,
+        int edition,
         CancellationToken cancellationToken)
     {
         List<TypeTeamRoundProbe> rows = await context.TypeCupTeamRounds
             .AsNoTracking()
+            .Where(e => e.SourceSeasonId == edition)
             .Select(e => new TypeTeamRoundProbe(e.SourceSeasonId, e.SourceSeasonNumber, e.GroupNumber, e.RoundNumber, e.PayloadJson))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -679,7 +599,7 @@ public static class ScoreRecordLoader
 
     private sealed record SeasonPointsProbe(int SeasonId, int LeagueId, int SaveAthleteId, int Points);
 
-    private sealed record RoundProbe(int SeasonId, int LeagueId, int StageNumber, int RoundNumber, string PayloadJson);
+    private sealed record RoundProbe(int Id, int SeasonId, int LeagueId, int StageNumber, int RoundNumber, string PayloadJson);
 
     private sealed record CupRoundProbe(int SeasonNumber, int RoundNumber, string PayloadJson);
 

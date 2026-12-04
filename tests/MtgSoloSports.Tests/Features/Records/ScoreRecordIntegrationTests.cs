@@ -1,8 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using MtgSoloSports.Features.Records;
 using MtgSoloSports.Features.Records.GetRecords;
+using MtgSoloSports.Features.Simulation.AdvanceRound;
 using MtgSoloSports.Features.Simulation.SimulateSeasons;
 using MtgSoloSports.Persistence.Saves;
+using MtgSoloSports.Tests.Features.Universe;
 using Shouldly;
 using Xunit;
 
@@ -10,6 +12,54 @@ namespace MtgSoloSports.Tests.Features.Records;
 
 public sealed class ScoreRecordIntegrationTests
 {
+    [Fact]
+    public async Task LeagueRoundLeaders_ResumeFromPersistedCursorAndKeepEarliestTies()
+    {
+        var (store, root) = TestSaveStores.CreateStore("mtgsolosports-round-leaders-");
+        try
+        {
+            SaveStore.CreationRecord save = await store.CreateAsync("Round leaders", 101UL, 202UL, UniverseTestCatalog.Build());
+            Guid saveId = save.Detail.SaveId;
+            using SaveDbContext context = store.OpenDbContext(saveId);
+            LeagueEntity league = await context.Leagues.OrderBy(e => e.Id).FirstAsync();
+            string scope = ScoreRecordKey.LeagueScopeFor(league.Kind, league.SportingColor);
+            AdvanceRoundHandler advance = new(store);
+            List<AdvanceRoundResponse> rounds = [await advance.HandleAsync(saveId, league.Id)];
+            _ = await new GetRecordsHandler(store).HandleAsync(saveId);
+            int cursor = await context.RoundRecordProjections.Select(e => e.LastRoundId).SingleAsync();
+            for (int i = 0; i < 4; i++)
+            {
+                rounds.Add(await advance.HandleAsync(saveId, league.Id));
+            }
+
+            SaveStore reopened = TestSaveStores.CreateStoreForRoot(root);
+            GetRecordsResponse updated = await new GetRecordsHandler(reopened).HandleAsync(saveId);
+            GetRecordsResponse cached = await new GetRecordsHandler(reopened).HandleAsync(saveId);
+
+            List<ScoreRecordCalculator.LeagueRoundOccurrence> occurrences = rounds.SelectMany(round => round.Placements.Select(p =>
+                new ScoreRecordCalculator.LeagueRoundOccurrence(scope, round.SeasonNumber, round.StageNumber,
+                    round.RoundNumber, p.AthleteId, p.FinalThousandths, league.Name))).ToList();
+            Dictionary<int, string> names = await context.SaveAthletes.ToDictionaryAsync(e => e.Id, e => e.Name);
+            var expected = ScoreRecordCalculator.BuildLeagueRound(scope, names, occurrences);
+            expected.Holders.Count.ShouldBeGreaterThan(1);
+            foreach (GetRecordsResponse response in new[] { updated, cached })
+            {
+                ScoringRecordEntry actual = response.ScoringRecords.Single(r => string.Equals(r.RecordKey, expected.RecordKey, StringComparison.Ordinal));
+                actual.Value.ShouldBe(expected.Value);
+                actual.Holders.Select(h => (h.AthleteId, h.SeasonNumber, h.StageNumber, h.RoundNumber))
+                    .ShouldBe(expected.Holders.Select(h => (h.SaveAthleteId, h.SeasonNumber, h.StageNumber, h.RoundNumber)));
+            }
+
+            int updatedCursor = await context.RoundRecordProjections.Select(e => e.LastRoundId).SingleAsync();
+            updatedCursor.ShouldBeGreaterThan(cursor);
+            updatedCursor.ShouldBe(await context.Rounds.MaxAsync(e => e.Id));
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
     [Fact]
     public async Task LeagueRecords_AfterSeason_HavePerLeagueHoldersAndContext()
     {

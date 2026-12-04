@@ -10,13 +10,14 @@ public static class GetRecordsEndpoint
         ArgumentNullException.ThrowIfNull(app);
         app.MapGet("/api/saves/{saveId:guid}/records", async (
             Guid saveId,
+            bool? summaryOnly,
             GetRecordsHandler handler,
             CancellationToken cancellationToken) =>
         {
             ArgumentNullException.ThrowIfNull(handler);
             try
             {
-                GetRecordsResponse response = await handler.HandleAsync(saveId, cancellationToken).ConfigureAwait(false);
+                GetRecordsResponse response = await handler.HandleAsync(saveId, summaryOnly == true, cancellationToken).ConfigureAwait(false);
                 return Results.Ok(response);
             }
             catch (ArgumentException ex)

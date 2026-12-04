@@ -3,7 +3,10 @@ using System.Net.Http.Json;
 using System.Text;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using MtgSoloSports.Features.Records;
+using MtgSoloSports.Features.Simulation.AdvanceRound;
 using MtgSoloSports.Persistence.Catalog;
 using MtgSoloSports.Persistence.Saves;
 using MtgSoloSports.Tests.Features.Universe;
@@ -14,6 +17,40 @@ namespace MtgSoloSports.Tests.Features.Records;
 
 public sealed class RecordsApiTests
 {
+    [Fact]
+    public async Task RecordsSummary_ReadsCareerRecordsWithoutDecodingRounds()
+    {
+        var (factory, root) = CreateFactory();
+        try
+        {
+            using HttpClient client = factory.CreateClient();
+            SaveStore store = factory.Services.GetRequiredService<SaveStore>();
+            SaveStore.CreationRecord save = await store.CreateAsync("Records preview", 101UL, 202UL, UniverseTestCatalog.Build());
+            Guid saveId = save.Detail.SaveId;
+            using SaveDbContext context = store.OpenDbContext(saveId);
+            int leagueId = await context.Leagues.MinAsync(e => e.Id);
+            _ = await new AdvanceRoundHandler(store).HandleAsync(saveId, leagueId);
+            _ = await context.Rounds.ExecuteUpdateAsync(rounds => rounds.SetProperty(e => e.PayloadJson, "br1:!"));
+
+            using HttpResponseMessage summary = await client.GetAsync($"/api/saves/{saveId:D}/records?summaryOnly=true");
+            using HttpResponseMessage full = await client.GetAsync($"/api/saves/{saveId:D}/records");
+
+            summary.StatusCode.ShouldBe(HttpStatusCode.OK);
+            RecordsPayload? payload = await summary.Content.ReadFromJsonAsync<RecordsPayload>();
+            payload.ShouldNotBeNull();
+            payload.Records.Select(r => r.RecordKey).ShouldBe(RecordKey.All);
+            payload.ScoringRecords.ShouldBeEmpty();
+            payload.RecentHistory.ShouldBeEmpty();
+            full.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+            (await context.RoundRecordProjections.CountAsync()).ShouldBe(0);
+        }
+        finally
+        {
+            factory.Dispose();
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
     [Fact]
     public async Task RecordsEndpoints_AfterOneSeason_ReturnHonoursRecordsAndHallOfFame()
     {

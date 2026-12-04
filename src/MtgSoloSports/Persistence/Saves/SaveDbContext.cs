@@ -34,6 +34,8 @@ public sealed class SaveDbContext : DbContext
 
     public DbSet<RoundEntity> Rounds => Set<RoundEntity>();
 
+    public DbSet<RoundRecordProjectionEntity> RoundRecordProjections => Set<RoundRecordProjectionEntity>();
+
     public DbSet<StageStandingEntity> StageStandings => Set<StageStandingEntity>();
 
     public DbSet<SeasonStandingEntity> SeasonStandings => Set<SeasonStandingEntity>();
@@ -99,6 +101,7 @@ public sealed class SaveDbContext : DbContext
         ConfigureAthletes(modelBuilder);
         ConfigureSeasonTables(modelBuilder);
         ConfigureSimulationTables(modelBuilder);
+        modelBuilder.Entity<RoundRecordProjectionEntity>().HasKey(e => new { e.Competition, e.Partition });
         ConfigureAthleteProjections(modelBuilder);
         ConfigureMovements(modelBuilder);
         ConfigureQualifier(modelBuilder);

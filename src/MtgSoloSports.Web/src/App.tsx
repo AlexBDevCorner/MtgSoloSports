@@ -117,7 +117,7 @@ export default function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const lastSelected = useMemo(() => readLastSelectedSave(), [route]);
   const dashboardSaveId = routeSaveId;
-  const dashboard = useDashboard(dashboardSaveId);
+  const dashboard = useDashboard(dashboardSaveId, route.name === 'dashboard');
 
   /**
    * MSS-124 Dashboard stage-completion guard. Owned here (above the shell and

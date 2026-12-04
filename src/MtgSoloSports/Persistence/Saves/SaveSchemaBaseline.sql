@@ -1,4 +1,4 @@
--- save-schema-baseline-through: 20261203151623_AddTypeCupPoolEligibility
+-- save-schema-baseline-through: 20261204132409_AddRoundRecordProjections
 CREATE TABLE "AthleteCareers" (
     "Id" INTEGER NOT NULL CONSTRAINT "PK_AthleteCareers" PRIMARY KEY AUTOINCREMENT,
     "SaveAthleteId" INTEGER NOT NULL,
@@ -282,6 +282,13 @@ CREATE TABLE "RngStates" (
     "State" INTEGER NOT NULL,
     "Stream" INTEGER NOT NULL,
     CONSTRAINT "CK_RngStates_SingleRow" CHECK ("Id" = 1)
+);
+CREATE TABLE "RoundRecordProjections" (
+    "Competition" TEXT NOT NULL,
+    "Partition" INTEGER NOT NULL,
+    "LastRoundId" INTEGER NOT NULL,
+    "LeadersJson" TEXT NOT NULL,
+    CONSTRAINT "PK_RoundRecordProjections" PRIMARY KEY ("Competition", "Partition")
 );
 CREATE TABLE "Rounds" (
     "Id" INTEGER NOT NULL CONSTRAINT "PK_Rounds" PRIMARY KEY AUTOINCREMENT,

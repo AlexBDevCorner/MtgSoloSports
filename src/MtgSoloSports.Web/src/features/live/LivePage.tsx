@@ -199,7 +199,7 @@ export function LivePage({
     return () => {
       controller.abort();
     };
-  }, [saveId, leagueId, completedRounds, isStageComplete]);
+  }, [saveId, leagueId, effectiveStage, isStageComplete]);
 
   const visibleRound: StageRound | null = useMemo(() => {
     const rounds = stageRounds.rounds?.rounds ?? [];
@@ -304,7 +304,6 @@ export function LivePage({
       setSelectedRound(result.roundNumber);
       onRoundChange(result.roundNumber);
       stageRounds.refresh();
-      onMutated();
     } catch (failure) {
       setActionError(apiErrorMessage(failure));
     } finally {

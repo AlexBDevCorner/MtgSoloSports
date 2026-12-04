@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MtgSoloSports.Persistence.Saves;
+using MtgSoloSports.Shared;
 
 namespace MtgSoloSports.Features.Records.GetRecords;
 
@@ -12,10 +13,9 @@ namespace MtgSoloSports.Features.Records.GetRecords;
 /// <c>QualifierRounds.PayloadJson</c> is selected for that path. Scoring
 /// records are derived from historical persisted round/stage/event results via
 /// <see cref="ScoreRecordLoader"/> plus <see cref="ScoreRecordCalculator"/>:
-/// single-round maxima decode the immutable compact payloads (the same bytes
-/// used by exact-round replay) while stage/season totals use normalized
-/// standings; nothing is resimulated. History reads persisted
-/// <c>new_record</c> story events. Read-only: no lock, no RNG, no mutation.
+/// the round-record projection advances over immutable replay payloads while
+/// stage and season totals use normalized standings. History reads persisted
+/// <c>new_record</c> story events.
 /// </summary>
 public sealed class GetRecordsHandler
 {
@@ -28,15 +28,42 @@ public sealed class GetRecordsHandler
         _store = store ?? throw new ArgumentNullException(nameof(store));
     }
 
-    public async Task<GetRecordsResponse> HandleAsync(Guid saveId, CancellationToken cancellationToken = default)
+    public Task<GetRecordsResponse> HandleAsync(Guid saveId, CancellationToken cancellationToken = default) =>
+        HandleAsync(saveId, summaryOnly: false, cancellationToken);
+
+    public async Task<GetRecordsResponse> HandleAsync(Guid saveId, bool summaryOnly, CancellationToken cancellationToken = default)
     {
         if (saveId == Guid.Empty)
         {
             throw new ArgumentException("Save id must not be empty.", nameof(saveId));
         }
 
-        using SaveDbContext context = _store.OpenDbContext(saveId);
+        if (summaryOnly)
+        {
+            return await ReadAsync(saveId, summaryOnly, cancellationToken).ConfigureAwait(false);
+        }
+
+        // The projection writes to the save file. Serialize with sporting writes
+        // and save replacement (including restore and import) before opening it.
+        SemaphoreSlim gate = SaveMutationLock.Acquire(saveId);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await ReadAsync(saveId, summaryOnly, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<GetRecordsResponse> ReadAsync(Guid saveId, bool summaryOnly, CancellationToken cancellationToken)
+    {
         await _store.EnsureMigratedAsync(saveId, cancellationToken).ConfigureAwait(false);
+        using SaveDbContext context = _store.OpenDbContext(saveId);
+        using var transaction = summaryOnly
+            ? null
+            : await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         RecordLoader.RecordInputs inputs = await RecordLoader.LoadAsync(context, cancellationToken).ConfigureAwait(false);
         IReadOnlyList<RecordCalculator.RecordHolders> computed = RecordCalculator.ComputeAll(
             inputs.AthleteNames,
@@ -45,26 +72,15 @@ public sealed class GetRecordsHandler
             inputs.Memberships,
             inputs.Careers,
             inputs.Promotions);
-        ScoreRecordLoader.ScoringInputs scoringInputs = await ScoreRecordLoader.LoadAsync(
-            context, inputs.AthleteNames, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<ScoreRecordCalculator.ScoringRecordResult> scoringComputed = ScoreRecordCalculator.ComputeAll(
-            scoringInputs.AthleteNames,
-            scoringInputs.LeagueRounds,
-            scoringInputs.LeagueStages,
-            scoringInputs.LeaguePoints,
-            scoringInputs.ColourRounds,
-            scoringInputs.ColourStages,
-            scoringInputs.QualifierRounds,
-            scoringInputs.QualifierStages,
-            scoringInputs.ColourLegRounds,
-            scoringInputs.ColourLegStages,
-            scoringInputs.ColourTotals,
-            scoringInputs.ColourTeamRounds,
-            scoringInputs.TypeLegRounds,
-            scoringInputs.TypeLegStages,
-            scoringInputs.TypeTotals,
-            scoringInputs.TypeTeamRounds);
+        if (transaction is null)
+        {
+            return Map(saveId, computed, [], inputs.AthleteNames, []);
+        }
+
+        var scoringComputed = await ScoreRecordLoader.LoadAsync(context, inputs.AthleteNames, cancellationToken).ConfigureAwait(false);
         List<RecordHistoryEntry> history = await LoadHistoryAsync(context, cancellationToken).ConfigureAwait(false);
+        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return Map(saveId, computed, scoringComputed, inputs.AthleteNames, history);
     }
 

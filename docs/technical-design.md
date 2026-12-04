@@ -434,6 +434,8 @@ Simulation slices emit structured story events; wording is rendered separately. 
 
 Maintain query projections for career totals/records transactionally. Historical tables/payloads remain sufficient to audit/rebuild projections.
 
+Dashboard record previews use the normalized career records. The full Records view keeps round-scoring leaders in a derived per-save projection. It processes new league rounds in ID order and rebuilds only qualifier or Cup editions with new rounds. The first Records view of an existing save builds the projection from immutable results in bounded batches. The leaders and their cursors commit together, preserving tied holders and their earliest occurrences.
+
 ## 19. Frontend architecture
 
 React uses matching vertical feature folders: dashboard, league standings, live round, athlete profile, Superleague, Cups, history, records, save management.
