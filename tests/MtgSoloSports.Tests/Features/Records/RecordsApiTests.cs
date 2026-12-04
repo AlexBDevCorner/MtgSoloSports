@@ -33,6 +33,7 @@ public sealed class RecordsApiTests
             _ = await context.Rounds.ExecuteUpdateAsync(rounds => rounds.SetProperty(e => e.PayloadJson, "br1:!"));
 
             using HttpResponseMessage summary = await client.GetAsync($"/api/saves/{saveId:D}/records?summaryOnly=true");
+            using HttpResponseMessage history = await client.GetAsync($"/api/saves/{saveId:D}/records?section=history");
             using HttpResponseMessage full = await client.GetAsync($"/api/saves/{saveId:D}/records");
 
             summary.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -41,6 +42,11 @@ public sealed class RecordsApiTests
             payload.Records.Select(r => r.RecordKey).ShouldBe(RecordKey.All);
             payload.ScoringRecords.ShouldBeEmpty();
             payload.RecentHistory.ShouldBeEmpty();
+            history.StatusCode.ShouldBe(HttpStatusCode.OK);
+            RecordsPayload? historyPayload = await history.Content.ReadFromJsonAsync<RecordsPayload>();
+            historyPayload.ShouldNotBeNull();
+            historyPayload.Records.ShouldBeEmpty();
+            historyPayload.ScoringRecords.ShouldBeEmpty();
             full.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
             (await context.RoundRecordProjections.CountAsync()).ShouldBe(0);
         }
@@ -154,7 +160,9 @@ public sealed class RecordsApiTests
             Guid saveId = await SharedSaveTemplates.SeedSeason1PlusCupsAsync(Path.Combine(root, "saves"));
             using HttpClient client = factory.CreateClient();
 
-            RecordsPayload records = await FetchRecordsAsync(client, saveId);
+            RecordsPayload records = await FetchRecordsAsync(client, saveId, "?section=scoring");
+            records.Records.ShouldBeEmpty();
+            records.RecentHistory.ShouldBeEmpty();
             records.ScoringRecords.ShouldNotBeNull();
             records.ScoringRecords.Count.ShouldBe(39);
 
@@ -245,9 +253,9 @@ public sealed class RecordsApiTests
         return payload;
     }
 
-    private static async Task<RecordsPayload> FetchRecordsAsync(HttpClient client, Guid saveId)
+    private static async Task<RecordsPayload> FetchRecordsAsync(HttpClient client, Guid saveId, string query = "")
     {
-        using HttpResponseMessage response = await client.GetAsync($"/api/saves/{saveId:D}/records").ConfigureAwait(false);
+        using HttpResponseMessage response = await client.GetAsync($"/api/saves/{saveId:D}/records{query}").ConfigureAwait(false);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         RecordsPayload? payload = await response.Content.ReadFromJsonAsync<RecordsPayload>().ConfigureAwait(false);
         payload.ShouldNotBeNull();

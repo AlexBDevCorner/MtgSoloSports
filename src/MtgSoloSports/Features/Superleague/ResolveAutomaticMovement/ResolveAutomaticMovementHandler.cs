@@ -71,7 +71,7 @@ public sealed class ResolveAutomaticMovementHandler
         await EmitAutomaticStoriesAsync(context, inputs, output, cancellationToken).ConfigureAwait(false);
 
         metadata.Phase = Features.Saves.SavePhaseParser.ToText(Features.Saves.SavePhase.AutomaticMovementResolved);
-        await Features.Athletes.Projections.AthleteProjectionUpdater.RebuildAllAsync(context, rules, cancellationToken).ConfigureAwait(false);
+        await Features.Athletes.Projections.AthleteProjectionUpdater.RefreshSeasonAsync(context, output.Next, rules, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return await BuildResponseAsync(_store, saveId, output.Source, output.Next, output.NextSuperleague, output.Plan, cancellationToken).ConfigureAwait(false);

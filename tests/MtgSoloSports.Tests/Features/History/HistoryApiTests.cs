@@ -74,6 +74,9 @@ public sealed class HistoryApiTests
 
         HistorySeasonsPayload seasonsBefore = await FetchSeasonsAsync(client, saveId).ConfigureAwait(false);
         seasonsBefore.Seasons.Count.ShouldBe(1);
+        seasonsBefore.Seasons[0].CompetitionCount.ShouldBe(24);
+        seasonsBefore.Seasons[0].CompletedStages.ShouldBe(0);
+        seasonsBefore.Seasons[0].TotalRounds.ShouldBe(1);
 
         HistoryRoundsPayload summaries = await FetchRoundSummariesAsync(client, saveId, 1, leagueId, 1).ConfigureAwait(false);
         summaries.Rounds.Count.ShouldBe(1);
@@ -92,6 +95,10 @@ public sealed class HistoryApiTests
 
         HistorySeasonsPayload seasonsAfter = await FetchSeasonsAsync(client, saveId).ConfigureAwait(false);
         seasonsAfter.Seasons.Count.ShouldBeGreaterThanOrEqualTo(2);
+        HistorySeason completed = seasonsAfter.Seasons.Single(e => e.SeasonNumber == 1);
+        completed.CompletedStages.ShouldBe(24 * 32);
+        completed.TotalRounds.ShouldBe(24 * 32 * 16);
+        seasonsAfter.Seasons.Single(e => e.SeasonNumber == 2).TotalRounds.ShouldBe(0);
 
         await AssertMissingHistoryIsNotFoundAsync(client, saveId, leagueId).ConfigureAwait(false);
     }

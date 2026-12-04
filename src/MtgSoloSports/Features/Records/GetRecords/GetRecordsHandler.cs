@@ -21,6 +21,14 @@ public sealed class GetRecordsHandler
 {
     public const int HistoryTake = 20;
 
+    internal enum Section
+    {
+        All,
+        Career,
+        Scoring,
+        History,
+    }
+
     private readonly SaveStore _store;
 
     public GetRecordsHandler(SaveStore store)
@@ -31,16 +39,19 @@ public sealed class GetRecordsHandler
     public Task<GetRecordsResponse> HandleAsync(Guid saveId, CancellationToken cancellationToken = default) =>
         HandleAsync(saveId, summaryOnly: false, cancellationToken);
 
-    public async Task<GetRecordsResponse> HandleAsync(Guid saveId, bool summaryOnly, CancellationToken cancellationToken = default)
+    public Task<GetRecordsResponse> HandleAsync(Guid saveId, bool summaryOnly, CancellationToken cancellationToken = default) =>
+        HandleAsync(saveId, summaryOnly ? Section.Career : Section.All, cancellationToken);
+
+    internal async Task<GetRecordsResponse> HandleAsync(Guid saveId, Section section, CancellationToken cancellationToken)
     {
         if (saveId == Guid.Empty)
         {
             throw new ArgumentException("Save id must not be empty.", nameof(saveId));
         }
 
-        if (summaryOnly)
+        if (section is Section.Career or Section.History)
         {
-            return await ReadAsync(saveId, summaryOnly, cancellationToken).ConfigureAwait(false);
+            return await ReadAsync(saveId, section, cancellationToken).ConfigureAwait(false);
         }
 
         // The projection writes to the save file. Serialize with sporting writes
@@ -49,7 +60,7 @@ public sealed class GetRecordsHandler
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            return await ReadAsync(saveId, summaryOnly, cancellationToken).ConfigureAwait(false);
+            return await ReadAsync(saveId, section, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -57,31 +68,44 @@ public sealed class GetRecordsHandler
         }
     }
 
-    private async Task<GetRecordsResponse> ReadAsync(Guid saveId, bool summaryOnly, CancellationToken cancellationToken)
+    private async Task<GetRecordsResponse> ReadAsync(Guid saveId, Section section, CancellationToken cancellationToken)
     {
         await _store.EnsureMigratedAsync(saveId, cancellationToken).ConfigureAwait(false);
         using SaveDbContext context = _store.OpenDbContext(saveId);
-        using var transaction = summaryOnly
-            ? null
-            : await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        RecordLoader.RecordInputs inputs = await RecordLoader.LoadAsync(context, cancellationToken).ConfigureAwait(false);
-        IReadOnlyList<RecordCalculator.RecordHolders> computed = RecordCalculator.ComputeAll(
-            inputs.AthleteNames,
-            inputs.SeasonStandings,
-            inputs.StageStandings,
-            inputs.Memberships,
-            inputs.Careers,
-            inputs.Promotions);
-        if (transaction is null)
+        if (section == Section.History)
         {
-            return Map(saveId, computed, [], inputs.AthleteNames, []);
+            return new GetRecordsResponse(saveId, [], await LoadHistoryAsync(context, cancellationToken).ConfigureAwait(false), []);
         }
 
-        var scoringComputed = await ScoreRecordLoader.LoadAsync(context, inputs.AthleteNames, cancellationToken).ConfigureAwait(false);
-        List<RecordHistoryEntry> history = await LoadHistoryAsync(context, cancellationToken).ConfigureAwait(false);
+        using var transaction = section is Section.All or Section.Scoring
+            ? await context.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false)
+            : null;
+        Dictionary<int, string> names;
+        IReadOnlyList<RecordCalculator.RecordHolders> computed = [];
+        if (section == Section.Scoring)
+        {
+            names = await RecordLoader.LoadNamesAsync(context, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            RecordLoader.RecordInputs inputs = await RecordLoader.LoadAsync(context, cancellationToken).ConfigureAwait(false);
+            names = inputs.AthleteNames;
+            computed = RecordCalculator.ComputeAll(
+                names, inputs.SeasonStandings, inputs.StageStandings, inputs.Memberships, inputs.Careers, inputs.Promotions);
+        }
+
+        if (transaction is null)
+        {
+            return Map(saveId, computed, [], names, []);
+        }
+
+        var scoringComputed = await ScoreRecordLoader.LoadAsync(context, names, cancellationToken).ConfigureAwait(false);
+        List<RecordHistoryEntry> history = section == Section.All
+            ? await LoadHistoryAsync(context, cancellationToken).ConfigureAwait(false)
+            : [];
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return Map(saveId, computed, scoringComputed, inputs.AthleteNames, history);
+        return Map(saveId, computed, scoringComputed, names, history);
     }
 
     internal static GetRecordsResponse Map(

@@ -105,7 +105,7 @@ public sealed class StartNextSeasonHandler
         metadata.CurrentSeason = next.SeasonNumber;
         metadata.Phase = SavePhaseParser.ToText(SavePhase.SeasonInProgress);
 
-        await Features.Athletes.Projections.AthleteProjectionUpdater.RebuildAllAsync(context, rules, cancellationToken).ConfigureAwait(false);
+        await Features.Athletes.Projections.AthleteProjectionUpdater.RefreshSeasonAsync(context, next, rules, cancellationToken).ConfigureAwait(false);
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         await ValidateStartedAsync(context, metadata, next, nextLeagues, rules, cancellationToken).ConfigureAwait(false);

@@ -102,7 +102,7 @@ public sealed class RebalanceFeedersHandler
         ApplyTierPlan(context, next, nextFeeders, nextMemberships, plan);
         await PersistRebalanceMovementsAsync(context, source, next, nextFeeders, nextMemberships, plan, rngAfter, metadata, cancellationToken).ConfigureAwait(false);
 
-        await Features.Athletes.Projections.AthleteProjectionUpdater.RebuildAllAsync(context, rules, cancellationToken).ConfigureAwait(false);
+        await Features.Athletes.Projections.AthleteProjectionUpdater.RefreshSeasonAsync(context, next, rules, cancellationToken).ConfigureAwait(false);
 
         await EmitReturnFromPoolStoriesAsync(context, source, next, nextFeeders, plan, cancellationToken).ConfigureAwait(false);
 

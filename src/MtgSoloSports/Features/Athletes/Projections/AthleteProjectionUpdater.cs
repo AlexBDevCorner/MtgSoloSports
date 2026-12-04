@@ -35,10 +35,136 @@ public static class AthleteProjectionUpdater
         ArgumentNullException.ThrowIfNull(rules);
 
         List<int> athleteIds = await LoadLeagueAthleteIdsAsync(context, season, league, rules, cancellationToken).ConfigureAwait(false);
-        await RebuildBatchAsync(context, athleteIds, rules, cancellationToken).ConfigureAwait(false);
+        await RefreshSeasonAsync(context, season, athleteIds, rules, cancellationToken).ConfigureAwait(false);
     }
 
     internal const int RebuildBatchSize = 64;
+
+    private static async Task RefreshSeasonAsync(
+        SaveDbContext context,
+        SeasonEntity season,
+        List<int> athleteIds,
+        RulesV1 rules,
+        CancellationToken cancellationToken)
+    {
+        List<SeasonEntity> seasons = await context.Seasons.AsNoTracking()
+            .OrderBy(e => e.SeasonNumber)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (seasons.Count == 0 || seasons[^1].Id != season.Id)
+        {
+            // A subsequent season may already be prepared. Keep its projection
+            // consistent with the older season changing underneath it.
+            foreach (int[] batch in athleteIds.Chunk(RebuildBatchSize))
+            {
+                await RebuildBatchAsync(context, batch, rules, cancellationToken).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        Dictionary<int, int> seasonNumbers = seasons.ToDictionary(e => e.Id, e => e.SeasonNumber);
+        HashSet<int> recentSeasonIds = seasons
+            .Where(s => season.SeasonNumber - s.SeasonNumber < rules.BonusAgeWeightsThousandths.Count)
+            .Select(s => s.Id)
+            .ToHashSet();
+        Dictionary<int, LeagueEntity> leagues = await context.Leagues.AsNoTracking()
+            .Where(e => e.SeasonId == season.Id)
+            .ToDictionaryAsync(e => e.Id, cancellationToken)
+            .ConfigureAwait(false);
+        foreach (int[] batch in athleteIds.Chunk(RebuildBatchSize))
+        {
+            await RefreshSeasonBatchAsync(context, season, batch, rules, seasons, seasonNumbers, recentSeasonIds, leagues, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private static async Task RefreshSeasonBatchAsync(
+        SaveDbContext context,
+        SeasonEntity season,
+        int[] athleteIds,
+        RulesV1 rules,
+        List<SeasonEntity> seasons,
+        Dictionary<int, int> seasonNumbers,
+        HashSet<int> recentSeasonIds,
+        Dictionary<int, LeagueEntity> leagues,
+        CancellationToken cancellationToken)
+    {
+        var historical = await LoadPreviousSummaryTotalsAsync(context, season.Id, athleteIds, cancellationToken).ConfigureAwait(false);
+        if (seasons.Count > 1 && athleteIds.Any(id => historical.GetValueOrDefault(id)?.Seasons != seasons.Count - 1))
+        {
+            // Legacy saves may lack derived historical summaries.
+            await RebuildBatchAsync(context, athleteIds, rules, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var memberships = await context.SeasonMemberships.AsNoTracking()
+            .Where(e => e.SeasonId == season.Id && athleteIds.Contains(e.SaveAthleteId))
+            .ToDictionaryAsync(e => e.SaveAthleteId, cancellationToken)
+            .ConfigureAwait(false);
+        var stageRows = (await context.StageStandings.AsNoTracking()
+            .Where(e => recentSeasonIds.Contains(e.SeasonId) && athleteIds.Contains(e.SaveAthleteId))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false)).ToLookup(e => e.SaveAthleteId);
+        var seasonRows = (await context.SeasonStandings.AsNoTracking()
+            .Where(e => athleteIds.Contains(e.SaveAthleteId))
+            .OrderBy(e => e.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false)).ToLookup(e => e.SaveAthleteId);
+        Dictionary<(int SeasonId, int AthleteId), AthleteSeasonSummaryEntity> summaries = (await context.AthleteSeasonSummaries
+            .Where(e => e.SeasonId == season.Id && athleteIds.Contains(e.SaveAthleteId))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false)).ToDictionary(e => (e.SeasonId, e.SaveAthleteId));
+        Dictionary<int, AthleteCareerEntity> careers = await LoadCareersForBatchAsync(context, athleteIds.ToHashSet(), cancellationToken).ConfigureAwait(false);
+
+        foreach (int athleteId in athleteIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!memberships.TryGetValue(athleteId, out SeasonMembershipEntity? membership))
+            {
+                throw new SaveCorruptionException($"Season {season.SeasonNumber} has no membership for athlete {athleteId}.");
+            }
+
+            List<StageStandingEntity> recent = stageRows[athleteId].ToList();
+            List<SeasonStandingEntity> finals = seasonRows[athleteId].ToList();
+            var history = new AthleteHistory(seasons, seasonNumbers, leagues, [membership], recent, finals);
+            AthleteSeasonSummaryEntity summary = BuildSeasonSummary(
+                season, membership, finals.SingleOrDefault(e => e.SeasonId == season.Id),
+                recent.Where(e => e.SeasonId == season.Id).ToList(), leagues);
+            var prior = historical.GetValueOrDefault(athleteId);
+            var totals = SumCareerTotals(prior?.Totals, summary);
+            int seasonsActive = (prior?.Active ?? 0) + (summary.WasActive ? 1 : 0);
+            AthleteCareerEntity career = BuildCareer(athleteId, history, rules, totals, seasonsActive);
+            UpsertTrackedSummary(context, summary, summaries);
+            UpsertTrackedCareer(context, career, careers);
+        }
+
+        await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private sealed record PreviousSummaryTotals(
+        int AthleteId, int Seasons, int Active, AthleteProjectionCalculator.CareerAggregate Totals);
+
+    private static Task<Dictionary<int, PreviousSummaryTotals>> LoadPreviousSummaryTotalsAsync(
+        SaveDbContext context, int seasonId, int[] athleteIds, CancellationToken cancellationToken) =>
+        context.AthleteSeasonSummaries
+            .Where(e => e.SeasonId != seasonId && athleteIds.Contains(e.SaveAthleteId))
+            .GroupBy(e => e.SaveAthleteId)
+            .Select(g => new PreviousSummaryTotals(
+                g.Key, g.Count(), g.Count(e => e.WasActive),
+                new AthleteProjectionCalculator.CareerAggregate(
+                    g.Sum(e => e.RoundWins), g.Sum(e => e.StageWins), g.Sum(e => e.StageSeconds),
+                    g.Sum(e => e.StageThirds), g.Sum(e => e.EarnedBonusThousandths))))
+            .ToDictionaryAsync(e => e.AthleteId, cancellationToken);
+
+    private static AthleteProjectionCalculator.CareerAggregate SumCareerTotals(
+        AthleteProjectionCalculator.CareerAggregate? prior,
+        AthleteSeasonSummaryEntity summary) =>
+        new(checked((prior?.RoundWins ?? 0) + summary.RoundWins),
+            checked((prior?.StageWins ?? 0) + summary.StageWins),
+            checked((prior?.StageSeconds ?? 0) + summary.StageSeconds),
+            checked((prior?.StageThirds ?? 0) + summary.StageThirds),
+            checked((prior?.LifetimeEarnedBonusThousandths ?? 0) + summary.EarnedBonusThousandths));
 
     /// <summary>
     /// Rebuilds one batch of athletes from bulk-loaded history. Reduces the
@@ -85,6 +211,7 @@ public static class AthleteProjectionUpdater
             .ConfigureAwait(false);
         List<SeasonStandingEntity> seasonRows = await context.SeasonStandings
             .Where(e => idSet.Contains(e.SaveAthleteId))
+            .OrderBy(e => e.Id)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
@@ -237,18 +364,25 @@ public static class AthleteProjectionUpdater
     }
 
     /// <summary>
-    /// Refreshes every athlete's projections after season finalization commits
-    /// its <c>SeasonStanding</c> rows. Ensures explicit inactive summaries for
-    /// common-pool athletes and final ranks/champion flags for active athletes.
+    /// Refreshes every athlete's projections within the caller's transaction
+    /// after final standings or roster changes have been written for the season.
+    /// Common-pool athletes retain explicit inactive summaries.
     /// </summary>
-    public static async Task RefreshAfterSeasonAsync(
+    public static async Task RefreshSeasonAsync(
         SaveDbContext context,
+        SeasonEntity season,
         RulesV1 rules,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(season);
         ArgumentNullException.ThrowIfNull(rules);
-        await RebuildAllAsync(context, rules, cancellationToken).ConfigureAwait(false);
+        List<int> athleteIds = await context.SaveAthletes
+            .OrderBy(e => e.Id)
+            .Select(e => e.Id)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        await RefreshSeasonAsync(context, season, athleteIds, rules, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -378,6 +512,7 @@ public static class AthleteProjectionUpdater
             .ConfigureAwait(false);
         List<SeasonStandingEntity> seasonRows = await context.SeasonStandings
             .Where(e => e.SaveAthleteId == saveAthleteId)
+            .OrderBy(e => e.Id)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         return new AthleteHistory(seasons, seasonNumbers, leaguesById, memberships, stageRows, seasonRows);
@@ -516,12 +651,13 @@ public static class AthleteProjectionUpdater
     internal static AthleteCareerEntity BuildCareer(
         int saveAthleteId,
         AthleteHistory history,
-        RulesV1 rules)
+        RulesV1 rules,
+        AthleteProjectionCalculator.CareerAggregate? totals = null,
+        int? seasonsActive = null)
     {
         ArgumentNullException.ThrowIfNull(history);
         ArgumentNullException.ThrowIfNull(rules);
-        AthleteProjectionCalculator.CareerAggregate totals =
-            AthleteProjectionCalculator.AggregateCareer(history.StageRows);
+        totals ??= AthleteProjectionCalculator.AggregateCareer(history.StageRows);
         IReadOnlyList<BonusContribution> contributions =
             AthleteProjectionCalculator.BuildContributions(history.StageRows, history.SeasonNumbers);
         SeasonEntity latest = history.Seasons.OrderByDescending(s => s.SeasonNumber).First();
@@ -530,7 +666,8 @@ public static class AthleteProjectionUpdater
         (int effectiveSeason, int effectiveStage, int lastStage) = ResolveEffectiveBoundary(history, latest, rules, isActive);
         int currentEffective = AthleteProjectionCalculator.ComputeCurrentEffectiveThousandths(
             contributions, effectiveSeason, effectiveStage, rules);
-        return MapCareer(saveAthleteId, history, totals, contributions, latest, isActive, leagueId, leagueName, leagueKind, bestFinish, bestSeason, currentEffective, lastStage);
+        return MapCareer(saveAthleteId, totals, seasonsActive ?? history.Memberships.Count(m => m.LeagueId is not null),
+            latest, isActive, leagueId, leagueName, leagueKind, bestFinish, bestSeason, currentEffective, lastStage);
     }
 
     internal static (bool IsActive, int? LeagueId, string? LeagueName, int? LeagueKind) ResolveCurrentLeague(
@@ -605,9 +742,8 @@ public static class AthleteProjectionUpdater
 
     internal static AthleteCareerEntity MapCareer(
         int saveAthleteId,
-        AthleteHistory history,
         AthleteProjectionCalculator.CareerAggregate totals,
-        IReadOnlyList<BonusContribution> contributions,
+        int seasonsActive,
         SeasonEntity latest,
         bool isActive,
         int? leagueId,
@@ -618,7 +754,6 @@ public static class AthleteProjectionUpdater
         int currentEffective,
         int lastStage)
     {
-        int seasonsActive = history.Memberships.Count(m => m.LeagueId is not null);
         return new AthleteCareerEntity
         {
             SaveAthleteId = saveAthleteId,

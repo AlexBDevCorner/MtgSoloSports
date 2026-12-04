@@ -25,10 +25,7 @@ public static class RecordLoader
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
-        Dictionary<int, string> names = await context.SaveAthletes
-            .AsNoTracking()
-            .ToDictionaryAsync(e => e.Id, e => e.Name, cancellationToken)
-            .ConfigureAwait(false);
+        Dictionary<int, string> names = await LoadNamesAsync(context, cancellationToken).ConfigureAwait(false);
         Dictionary<int, int> seasonNumbers = await context.Seasons
             .AsNoTracking()
             .ToDictionaryAsync(e => e.Id, e => e.SeasonNumber, cancellationToken)
@@ -50,6 +47,9 @@ public static class RecordLoader
             context, names, cancellationToken).ConfigureAwait(false);
         return new RecordInputs(names, seasonStandings, stageStandings, memberships, careers, promotions);
     }
+
+    internal static Task<Dictionary<int, string>> LoadNamesAsync(SaveDbContext context, CancellationToken cancellationToken) =>
+        context.SaveAthletes.AsNoTracking().ToDictionaryAsync(e => e.Id, e => e.Name, cancellationToken);
 
     internal static async Task<List<RecordCalculator.SeasonStandingInput>> LoadSeasonStandingsAsync(
         SaveDbContext context,
@@ -92,6 +92,7 @@ public static class RecordLoader
     {
         List<StageStandingProbe> rows = await context.StageStandings
             .AsNoTracking()
+            .Where(e => e.StageRank == 1 || !context.Seasons.Any(s => s.Id == e.SeasonId))
             .Select(e => new StageStandingProbe(e.SeasonId, e.StageNumber, e.SaveAthleteId, e.StageRank))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);

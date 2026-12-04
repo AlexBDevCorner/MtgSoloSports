@@ -33,36 +33,22 @@ public sealed class ListHistorySeasonsHandler
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        // Normalized counts only: league/stage identity, never round payloads.
-        List<LeagueEntity> leagues = await context.Leagues
-            .AsNoTracking()
-            .Select(e => new LeagueEntity { Id = e.Id, SeasonId = e.SeasonId })
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-        List<StageEntity> stages = await context.Stages
-            .AsNoTracking()
-            .Select(e => new StageEntity { SeasonId = e.SeasonId, IsComplete = e.IsComplete })
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        // Round counts without payloads: project identity columns only so the
-        // payload column is never transferred or decompressed.
-        List<RoundProbe> rounds = await context.Rounds
-            .AsNoTracking()
-            .Select(e => new RoundProbe(e.SeasonId))
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-
-        Dictionary<int, int> leaguesBySeason = leagues
+        Dictionary<int, int> leaguesBySeason = await context.Leagues
             .GroupBy(e => e.SeasonId)
-            .ToDictionary(g => g.Key, g => g.Count());
-        Dictionary<int, int> completedStagesBySeason = stages
+            .Select(g => new { SeasonId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(e => e.SeasonId, e => e.Count, cancellationToken)
+            .ConfigureAwait(false);
+        Dictionary<int, int> completedStagesBySeason = await context.Stages
             .Where(e => e.IsComplete)
             .GroupBy(e => e.SeasonId)
-            .ToDictionary(g => g.Key, g => g.Count());
-        Dictionary<int, int> roundsBySeason = rounds
+            .Select(g => new { SeasonId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(e => e.SeasonId, e => e.Count, cancellationToken)
+            .ConfigureAwait(false);
+        Dictionary<int, int> roundsBySeason = await context.Rounds
             .GroupBy(e => e.SeasonId)
-            .ToDictionary(g => g.Key, g => g.Count());
+            .Select(g => new { SeasonId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(e => e.SeasonId, e => e.Count, cancellationToken)
+            .ConfigureAwait(false);
 
         List<HistorySeasonSummary> summaries = new(seasons.Count);
         foreach (SeasonEntity season in seasons)
@@ -81,6 +67,4 @@ public sealed class ListHistorySeasonsHandler
 
         return new ListHistorySeasonsResponse(saveId, summaries);
     }
-
-    private sealed record RoundProbe(int SeasonId);
 }

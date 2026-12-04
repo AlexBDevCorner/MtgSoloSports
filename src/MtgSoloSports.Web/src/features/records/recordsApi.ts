@@ -133,8 +133,10 @@ export async function fetchHonours(
 export async function fetchRecords(
   saveId: string,
   signal?: AbortSignal,
+  section?: 'scoring' | 'history',
 ): Promise<Records> {
-  return fetchJson<Records>(`/api/saves/${saveId}/records`, { signal });
+  const query = section ? `?section=${section}` : '';
+  return fetchJson<Records>(`/api/saves/${saveId}/records${query}`, { signal });
 }
 
 export function fetchRecordSummary(saveId: string, signal?: AbortSignal): Promise<Records> {

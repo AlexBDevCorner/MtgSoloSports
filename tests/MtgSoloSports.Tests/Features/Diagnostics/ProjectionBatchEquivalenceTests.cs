@@ -1,9 +1,12 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using MtgSoloSports.Features.Athletes.GetProfile;
+using MtgSoloSports.Features.Athletes.Projections;
+using MtgSoloSports.Features.Simulation.CompleteStage;
 using MtgSoloSports.Features.Simulation.CompleteStageForAllLeagues;
 using MtgSoloSports.Persistence.Saves;
 using MtgSoloSports.Tests.Features.Universe;
@@ -19,6 +22,56 @@ namespace MtgSoloSports.Tests.Features.Diagnostics;
 /// </summary>
 public sealed class ProjectionBatchEquivalenceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SecondSeasonStage_MatchesFullRebuild(bool missingHistoricalSummary)
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1PlusCupsAsync("mtgsolosports-projection-oracle-");
+        try
+        {
+            using SaveDbContext context = store.OpenDbContext(saveId);
+            int currentSeason = await context.Seasons.Where(e => e.SeasonNumber == 2).Select(e => e.Id).SingleAsync();
+            var athlete = await context.SeasonMemberships
+                .Where(e => e.SeasonId == currentSeason && e.LeagueId != null
+                    && context.AthleteSeasonSummaries.Any(s => s.SaveAthleteId == e.SaveAthleteId
+                        && s.SeasonId != currentSeason && s.WasActive))
+                .OrderBy(e => e.SaveAthleteId)
+                .Select(e => new { e.SaveAthleteId, LeagueId = e.LeagueId!.Value })
+                .FirstAsync();
+            if (missingHistoricalSummary)
+            {
+                (await context.AthleteSeasonSummaries
+                    .Where(e => e.SaveAthleteId == athlete.SaveAthleteId && e.SeasonId != currentSeason)
+                    .ExecuteDeleteAsync()).ShouldBe(1);
+            }
+
+            await new CompleteStageHandler(store).HandleAsync(saveId, athlete.LeagueId);
+
+            string refreshed = await ReadProjectionAsync(context, athlete.SaveAthleteId);
+            (await context.AthleteSeasonSummaries.CountAsync(e => e.SaveAthleteId == athlete.SaveAthleteId)).ShouldBe(2);
+            var rules = RulesSnapshotCodec.Decode(await context.RulesSnapshots.Select(e => e.RulesJson).SingleAsync());
+            await AthleteProjectionUpdater.RebuildAthleteAsync(context, athlete.SaveAthleteId, rules, CancellationToken.None);
+            await context.SaveChangesAsync();
+            (await ReadProjectionAsync(context, athlete.SaveAthleteId)).ShouldBe(refreshed);
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    private static async Task<string> ReadProjectionAsync(SaveDbContext context, int athleteId)
+    {
+        AthleteCareerEntity career = await context.AthleteCareers.AsNoTracking()
+            .SingleAsync(e => e.SaveAthleteId == athleteId).ConfigureAwait(false);
+        List<AthleteSeasonSummaryEntity> seasons = await context.AthleteSeasonSummaries.AsNoTracking()
+            .Where(e => e.SaveAthleteId == athleteId)
+            .OrderBy(e => e.SeasonNumber)
+            .ToListAsync().ConfigureAwait(false);
+        return JsonSerializer.Serialize(new { career, seasons });
+    }
+
     [Fact]
     public async Task BatchedRefresh_CareerMatchesStageSums()
     {

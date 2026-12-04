@@ -77,8 +77,23 @@ public static class ScoreRecordLoader
         Dictionary<int, LeagueInfo> leagues,
         CancellationToken cancellationToken)
     {
-        List<StageProbe> rows = await context.StageStandings
-            .AsNoTracking()
+        var standings = context.StageStandings.AsNoTracking();
+        // A league's best score and all ties suffice when comparing across leagues in the same scope.
+        var maxima = standings
+            .GroupBy(e => new { e.SeasonId, e.LeagueId })
+            .Select(g => new { g.Key.SeasonId, g.Key.LeagueId, Score = g.Max(e => e.StageScoreThousandths) });
+        var leaders = from standing in standings
+                      join maximum in maxima
+                          on new { standing.SeasonId, standing.LeagueId, Score = standing.StageScoreThousandths }
+                          equals new { maximum.SeasonId, maximum.LeagueId, maximum.Score }
+                      select standing;
+
+        // Keep invalid rows in the result even when their scores would never win.
+        var invalid = standings.Where(e => e.StageNumber < 1 || e.StageScoreThousandths < 0
+            || !context.Seasons.Any(s => s.Id == e.SeasonId && s.SeasonNumber > 0)
+            || !context.Leagues.Any(l => l.Id == e.LeagueId)
+            || !context.SaveAthletes.Any(a => a.Id == e.SaveAthleteId));
+        List<StageProbe> rows = await invalid.Concat(leaders)
             .Select(e => new StageProbe(e.SeasonId, e.LeagueId, e.StageNumber, e.SaveAthleteId, e.StageScoreThousandths))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);

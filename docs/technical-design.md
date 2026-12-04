@@ -432,9 +432,9 @@ are unchanged.
 
 Simulation slices emit structured story events; wording is rendered separately. Examples include first stage win, first Superleague appearance, title streak, relegation, comeback, Cup selection and new record.
 
-Maintain query projections for career totals/records transactionally. Historical tables/payloads remain sufficient to audit/rebuild projections.
+Maintain athlete projections transactionally. Stage completion refreshes the current league's season summaries. Season finalization and roster transitions refresh the affected season. Career totals use the earlier season summaries, and effective bonuses still use individual contributions within the decay window. Saves missing historical summaries fall back to a source-history rebuild.
 
-Dashboard record previews use the normalized career records. The full Records view keeps round-scoring leaders in a derived per-save projection. It processes new league rounds in ID order and rebuilds only qualifier or Cup editions with new rounds. The first Records view of an existing save builds the projection from immutable results in bounded batches. The leaders and their cursors commit together, preserving tied holders and their earliest occurrences.
+Dashboard previews and the Career Records tab use normalized career records. Honours reads recent record-break stories directly. The Scoring Records tab keeps round leaders in a derived per-save projection. It processes new league rounds in ID order and rebuilds qualifier or Cup editions when they have new rounds. The first scoring request on an existing save builds the projection from immutable results in batches. The leaders and their cursors commit together, preserving tied holders and their earliest occurrences.
 
 ## 19. Frontend architecture
 

@@ -87,10 +87,10 @@ Full suite: 499 tests pass (6m47s), including the new diagnostics tests.
   100 seasons, ~15 GB at 1,000 seasons in one SQLite file. The 1,000-season stress
   scenario runs outside normal CI time limits and needs disk headroom; no archival/
   compaction is introduced here.
-- `RefreshAfterSeason`/`RebuildAll` still reloads full history per season finalization
-  (fewer round-trips now, same data volume): total bulk cost is quadratic in seasons,
-  with a ~3× smaller constant after this task. Per-stage cost growth is flattened by
-  the bonus window; per-season finalization remains the long-run tail.
+- At MSS-031, normal stage and season projection refreshes still reloaded full stage
+  history. Current refreshes update the affected season and roll up previous
+  summaries. They read individual stage contributions within the bonus decay window.
+  Full-history rebuilds remain available for audits and saves missing historical summaries.
 - Color Cup selection still loads all seasons up to the source season for
   performance/prestige inputs (once per odd season, amortized). Windowing it further
   needs aggregated prestige queries and is left as follow-up work.

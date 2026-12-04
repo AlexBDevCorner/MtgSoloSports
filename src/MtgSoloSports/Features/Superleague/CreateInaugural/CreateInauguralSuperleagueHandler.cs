@@ -110,7 +110,7 @@ public sealed class CreateInauguralSuperleagueHandler
         await EmitInauguralStoriesAsync(context, seasonOne, seasonTwo, feedersOne, superleague, picks, cancellationToken).ConfigureAwait(false);
 
         metadata.Phase = Features.Saves.SavePhaseParser.ToText(Features.Saves.SavePhase.InauguralMovementResolved);
-        await Features.Athletes.Projections.AthleteProjectionUpdater.RebuildAllAsync(context, rules, cancellationToken).ConfigureAwait(false);
+        await Features.Athletes.Projections.AthleteProjectionUpdater.RefreshSeasonAsync(context, seasonTwo, rules, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
 
         return await BuildResponseAsync(_store, saveId, seasonOne, seasonTwo, superleague, feedersTwo, picks, cancellationToken).ConfigureAwait(false);

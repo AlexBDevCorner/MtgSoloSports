@@ -130,7 +130,7 @@ public static class RecordCalculator
         Dictionary<int, int> relegCounts = promotions.ToDictionary(p => p.SaveAthleteId, p => ValidateNonNegative(p.RelegationCount, p.SaveAthleteId));
         EnsureAthleteCoverage(feeder, super, total, stageWins, roundWins, bonus, superApps, totalApps, tenure, promoCounts, relegCounts);
         Dictionary<int, int> titleStreak = ComputeTitleStreak(seasonStandings);
-        Dictionary<int, int> stageStreak = ComputeStageWinStreak(stageStandings, memberships);
+        Dictionary<int, int> stageStreak = ComputeStageWinStreak(stageStandings);
         foreach (int athleteId in titleStreak.Keys)
         {
             feeder.TryAdd(athleteId, 0);
@@ -335,27 +335,10 @@ public static class RecordCalculator
     }
 
     /// <summary>
-    /// Longest run of consecutive stage wins ordered by (season, stage).
-    /// Consecutive means the next global stage: same season stage+1, or the
-    /// next season's stage 1 after stage 32 when both seasons are consecutive
-    /// numbers. Any non-win, missing stage (pool season) or season gap breaks
-    /// the run. Inputs must already be stage-1 wins only for streak purposes;
-    /// non-wins are ignored here because only wins extend a run, but gaps are
-    /// detected from the athlete's full active stage sequence supplied via
-    /// <paramref name="memberships"/> plus win positions.
+    /// Measures the streak among wins alone. A skipped or lost stage creates a gap
+    /// between winning positions, including across season boundaries.
     /// </summary>
-    internal static Dictionary<int, int> ComputeStageWinStreak(
-        IReadOnlyList<StageStandingInput> stageStandings,
-        IReadOnlyList<MembershipInput> memberships)
-    {
-        _ = memberships;
-        Dictionary<int, HashSet<(int Season, int Stage)>> winsByAthlete = CollectStageWins(stageStandings);
-        Dictionary<int, List<(int Season, int Stage)>> activeStages = OrderActiveStages(stageStandings);
-        return MeasureStageStreaks(activeStages, winsByAthlete);
-    }
-
-    internal static Dictionary<int, HashSet<(int Season, int Stage)>> CollectStageWins(
-        IReadOnlyList<StageStandingInput> stageStandings)
+    internal static Dictionary<int, int> ComputeStageWinStreak(IReadOnlyList<StageStandingInput> stageStandings)
     {
         Dictionary<int, HashSet<(int Season, int Stage)>> winsByAthlete = [];
         foreach (StageStandingInput row in stageStandings)
@@ -370,7 +353,7 @@ public static class RecordCalculator
                 throw new SaveCorruptionException($"Stage standing for athlete {row.SaveAthleteId} has corrupt stage {row.StageNumber}.");
             }
 
-            if (!winsByAthlete.TryGetValue(row.SaveAthleteId, out HashSet<(int Season, int Stage)>? wins))
+            if (!winsByAthlete.TryGetValue(row.SaveAthleteId, out var wins))
             {
                 wins = [];
                 winsByAthlete[row.SaveAthleteId] = wins;
@@ -379,67 +362,23 @@ public static class RecordCalculator
             wins.Add((row.SeasonNumber, row.StageNumber));
         }
 
-        return winsByAthlete;
-    }
-
-    internal static Dictionary<int, List<(int Season, int Stage)>> OrderActiveStages(
-        IReadOnlyList<StageStandingInput> stageStandings)
-    {
-        Dictionary<int, List<(int Season, int Stage)>> activeStages = [];
-        foreach (IGrouping<int, StageStandingInput> group in stageStandings.GroupBy(r => r.SaveAthleteId))
-        {
-            List<(int Season, int Stage)> ordered = group
-                .Select(r => (r.SeasonNumber, r.StageNumber))
-                .OrderBy(p => p.SeasonNumber)
-                .ThenBy(p => p.StageNumber)
-                .ToList();
-            activeStages[group.Key] = ordered;
-        }
-
-        return activeStages;
-    }
-
-    internal static Dictionary<int, int> MeasureStageStreaks(
-        Dictionary<int, List<(int Season, int Stage)>> activeStages,
-        Dictionary<int, HashSet<(int Season, int Stage)>> winsByAthlete)
-    {
         Dictionary<int, int> longest = [];
-        foreach ((int athleteId, List<(int Season, int Stage)> ordered) in activeStages)
+        foreach (var (athleteId, wins) in winsByAthlete)
         {
-            longest[athleteId] = MeasureSingleStreak(ordered, winsByAthlete, athleteId);
+            int best = 0;
+            int run = 0;
+            (int Season, int Stage)? previous = null;
+            foreach (var stage in wins.Order())
+            {
+                run = previous is not null && IsConsecutiveStage(previous.Value, stage) ? run + 1 : 1;
+                best = Math.Max(best, run);
+                previous = stage;
+            }
+
+            longest[athleteId] = best;
         }
 
         return longest;
-    }
-
-    internal static int MeasureSingleStreak(
-        List<(int Season, int Stage)> ordered,
-        Dictionary<int, HashSet<(int Season, int Stage)>> winsByAthlete,
-        int athleteId)
-    {
-        if (!winsByAthlete.TryGetValue(athleteId, out HashSet<(int Season, int Stage)>? wins))
-        {
-            return 0;
-        }
-
-        int best = 0;
-        int run = 0;
-        (int Season, int Stage)? previous = null;
-        foreach ((int Season, int Stage) stage in ordered)
-        {
-            if (!wins.Contains(stage))
-            {
-                run = 0;
-                previous = null;
-                continue;
-            }
-
-            run = previous is not null && IsConsecutiveStage(previous.Value, stage) ? run + 1 : 1;
-            best = Math.Max(best, run);
-            previous = stage;
-        }
-
-        return best;
     }
 
     internal static bool IsConsecutiveStage((int Season, int Stage) previous, (int Season, int Stage) current)

@@ -11,13 +11,21 @@ public static class GetRecordsEndpoint
         app.MapGet("/api/saves/{saveId:guid}/records", async (
             Guid saveId,
             bool? summaryOnly,
+            string? section,
             GetRecordsHandler handler,
             CancellationToken cancellationToken) =>
         {
             ArgumentNullException.ThrowIfNull(handler);
             try
             {
-                GetRecordsResponse response = await handler.HandleAsync(saveId, summaryOnly == true, cancellationToken).ConfigureAwait(false);
+                GetRecordsHandler.Section requested = section switch
+                {
+                    null => summaryOnly == true ? GetRecordsHandler.Section.Career : GetRecordsHandler.Section.All,
+                    "scoring" => GetRecordsHandler.Section.Scoring,
+                    "history" => GetRecordsHandler.Section.History,
+                    _ => throw new ArgumentException("Record section must be scoring or history.", nameof(section)),
+                };
+                GetRecordsResponse response = await handler.HandleAsync(saveId, requested, cancellationToken).ConfigureAwait(false);
                 return Results.Ok(response);
             }
             catch (ArgumentException ex)

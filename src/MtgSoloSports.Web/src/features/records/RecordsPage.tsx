@@ -13,6 +13,7 @@ import { cupTeamKey } from '../cups/cupTeamKeys';
 import {
   fetchHallOfFame,
   fetchHonours,
+  fetchRecordSummary,
   fetchRecords,
   type HallOfFame,
   type HallOfFameLeader,
@@ -865,12 +866,17 @@ export function RecordsPage({ saveId, urlView }: { saveId: string; urlView: Reco
   // back to Hall of Fame; refresh, Back/Forward and copied URLs restore the
   // same view. Only the current view's endpoints load.
   const view: RecordsView = urlView ?? 'fame';
-  const needRecords = view !== 'fame';
   const needHonours = view === 'honours';
   const needFame = view === 'fame';
 
-  const recordsState = useSaveData<Records>(needRecords ? saveId : null, (signal) =>
-    fetchRecords(saveId, signal),
+  const careerState = useSaveData<Records>(view === 'career' ? saveId : null, (signal) =>
+    fetchRecordSummary(saveId, signal),
+  );
+  const scoringState = useSaveData<Records>(view === 'scoring' ? saveId : null, (signal) =>
+    fetchRecords(saveId, signal, 'scoring'),
+  );
+  const historyState = useSaveData<Records>(needHonours ? saveId : null, (signal) =>
+    fetchRecords(saveId, signal, 'history'),
   );
   const honoursState = useSaveData<Honours>(needHonours ? saveId : null, (signal) =>
     fetchHonours(saveId, signal),
@@ -1004,17 +1010,17 @@ export function RecordsPage({ saveId, urlView }: { saveId: string; urlView: Reco
       {view === 'career' ? (
         <CareerRecordsView
           saveId={saveId}
-          records={recordsState.data}
-          loading={recordsState.loading}
-          error={recordsState.error}
+          records={careerState.data}
+          loading={careerState.loading}
+          error={careerState.error}
         />
       ) : undefined}
       {view === 'scoring' ? (
         <ScoringRecordsView
           saveId={saveId}
-          records={recordsState.data}
-          loading={recordsState.loading}
-          error={recordsState.error}
+          records={scoringState.data}
+          loading={scoringState.loading}
+          error={scoringState.error}
         />
       ) : undefined}
       {view === 'honours' ? (
@@ -1023,9 +1029,9 @@ export function RecordsPage({ saveId, urlView }: { saveId: string; urlView: Reco
           honours={honoursState.data}
           honoursLoading={honoursState.loading}
           honoursError={honoursState.error}
-          history={recordsState.data}
-          historyLoading={recordsState.loading}
-          historyError={recordsState.error}
+          history={historyState.data}
+          historyLoading={historyState.loading}
+          historyError={historyState.error}
         />
       ) : undefined}
     </div>

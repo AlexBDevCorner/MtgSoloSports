@@ -85,13 +85,19 @@ public static class AthleteProjectionCalculator
     public static CareerAggregate AggregateCareer(IEnumerable<StageStandingEntity> allStageRows)
     {
         ArgumentNullException.ThrowIfNull(allStageRows);
-        SeasonAggregate summed = AggregateSeasonStages(allStageRows);
-        return new CareerAggregate(
-            summed.RoundWins,
-            summed.StageWins,
-            summed.StageSeconds,
-            summed.StageThirds,
-            summed.EarnedBonusThousandths);
+        CareerAggregate totals = new(0, 0, 0, 0, 0);
+        foreach (var season in allStageRows.GroupBy(row => row.SeasonId))
+        {
+            SeasonAggregate subtotal = AggregateSeasonStages(season);
+            totals = new CareerAggregate(
+                checked(totals.RoundWins + subtotal.RoundWins),
+                checked(totals.StageWins + subtotal.StageWins),
+                checked(totals.StageSeconds + subtotal.StageSeconds),
+                checked(totals.StageThirds + subtotal.StageThirds),
+                checked(totals.LifetimeEarnedBonusThousandths + subtotal.EarnedBonusThousandths));
+        }
+
+        return totals;
     }
 
     /// <summary>
