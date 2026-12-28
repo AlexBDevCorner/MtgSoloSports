@@ -6,6 +6,23 @@ Instructions for coding agents. The AutonomousWork task specification defines **
 
 MtgSoloSports is a local single-user sports simulation using MTG creature cards as athletes. It runs as an ASP.NET Core application on localhost with a React/Vite frontend and will persist independent universes in SQLite.
 
+## Project facts
+
+**General rules:** when a read-only `control/` checkout is present, read
+`control/rules/coder.md` before planning or coding. The facts below say what those
+rules mean in this project. If you find a fact is wrong, report it. Don't change it
+as part of another task.
+
+| Fact | Here |
+|---|---|
+| Who uses it, and where | One person, on their own computer |
+| What grows | Everything recorded per season: rounds, stages, standings, cups, honours, records and story events. About 15 MB a season |
+| Realistic large size | 50 seasons in one save. Pages must stay quick to open at that size |
+| Stays small | Rules, leagues and the number of saves |
+| What the user sees | Web pages, used daily. Dashboard, Live and Records matter most |
+| What must never break | Saved universes, repeatable simulation results and recorded history |
+| CI time target | 15 minutes. It was about 22 in December 2026 |
+
 ## Architecture — normative
 
 1. **Vertical slices are mandatory.** Organize application code by feature/use case, not Domain/Application/Infrastructure layers.
