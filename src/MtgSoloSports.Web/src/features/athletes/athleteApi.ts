@@ -206,6 +206,21 @@ export interface AthleteHeadToHead {
   latestStageMeetings: AthleteHeadToHeadStageMeeting[];
 }
 
+export interface AthleteHeadToHeadOpponent {
+  athleteId: number;
+  name: string;
+  sportingColorName: string;
+  isActive: boolean;
+  currentLeagueName: string | null;
+}
+
+export interface AthleteHeadToHeadOpponents {
+  saveId: string;
+  athleteId: number;
+  athlete: AthleteHeadToHeadAthlete;
+  results: AthleteHeadToHeadOpponent[];
+}
+
 export interface CurrentStandingRow {
   athleteId: number;
   name: string;
@@ -264,6 +279,24 @@ export async function fetchAthleteHeadToHead(
 ): Promise<AthleteHeadToHead> {
   return fetchJson<AthleteHeadToHead>(
     `/api/saves/${saveId}/athletes/${athleteId}/head-to-head/${opponentId}`,
+    { signal },
+  );
+}
+
+export async function fetchAthleteHeadToHeadOpponents(
+  saveId: string,
+  athleteId: number,
+  query: string,
+  signal?: AbortSignal,
+): Promise<AthleteHeadToHeadOpponents> {
+  const params = new URLSearchParams();
+  const trimmed = query.trim();
+  if (trimmed) {
+    params.set('q', trimmed);
+  }
+  params.set('take', '10');
+  return fetchJson<AthleteHeadToHeadOpponents>(
+    `/api/saves/${saveId}/athletes/${athleteId}/head-to-head/opponents?${params.toString()}`,
     { signal },
   );
 }

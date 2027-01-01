@@ -271,15 +271,15 @@ describe('MSS-160 comparison page', () => {
     }
   });
 
-  it('finds an opponent by name and never offers the first athlete', async () => {
+  it('finds an opponent by name without loading full profiles or historical search', async () => {
+    const requested: string[] = [];
     const restore = mockFetch((input) => {
-      if (input.includes('/athletes/search')) {
-        return okJson({
-          saveId,
-          totalCount: 2,
-          skip: 0,
-          take: 10,
-          results: [
+      requested.push(input);
+      if (!input.includes('/head-to-head/opponents')) {
+        throw new Error(`Unexpected comparison request: ${input}`);
+      }
+      const results = input.includes('q=bo')
+        ? [
             {
               athleteId: 42,
               name: 'Ada',
@@ -294,10 +294,14 @@ describe('MSS-160 comparison page', () => {
               isActive: true,
               currentLeagueName: 'Blue League',
             },
-          ],
-        });
-      }
-      return okJson({ saveId, athleteId: 42, card: { name: 'Ada' } });
+          ]
+        : [];
+      return okJson({
+        saveId,
+        athleteId: 42,
+        athlete: { athleteId: 42, name: 'Ada' },
+        results,
+      });
     });
     let renderer!: ReactTestRenderer;
     try {
@@ -309,6 +313,7 @@ describe('MSS-160 comparison page', () => {
       await flush();
       assert.ok(textOf(renderer).includes('First athlete'));
       assert.ok(textOf(renderer).includes('Find an opponent by name'));
+      assert.ok(textOf(renderer).includes('Ada'));
 
       const input = renderer.root.findByType('input');
       await act(async () => {
@@ -319,6 +324,9 @@ describe('MSS-160 comparison page', () => {
       assert.ok(text.includes('Bolt'));
       assert.ok(text.includes(`"href":"${athleteComparePath(saveId, 42, 7)}"`));
       assert.ok(!text.includes(`"href":"${athleteComparePath(saveId, 42, 42)}"`));
+      assert.ok(requested.every((url) => url.includes('/head-to-head/opponents')));
+      assert.ok(!requested.some((url) => url.includes('/athletes/search')));
+      assert.ok(!requested.some((url) => /\/athletes\/42(?:\?|$)/.test(url)));
     } finally {
       await act(async () => {
         renderer.unmount();
@@ -343,6 +351,20 @@ describe('MSS-160 comparison copy and layout', () => {
     assert.ok(!/duel/i.test(page), 'does not use duel wording');
     assert.ok(css.includes('.compare-names'), 'comparison names style exists');
     assert.ok(/\.compare-names\s*\{[^}]*flex-wrap:\s*wrap/.test(css), 'names reflow on narrow screens');
+    assert.ok(/\.compare-card > \.card-head\s*\{[^}]*flex-wrap:\s*wrap/.test(css), 'comparison header wraps');
+    assert.ok(
+      /\.compare-card > \.card-head > \.card-action\s*\{[^}]*max-width:\s*100%/.test(css),
+      'comparison actions stay within the available width',
+    );
+    assert.ok(
+      /@media \(max-width: 640px\)[\s\S]*?\.compare-card > \.card-head\s*\{[^}]*flex-direction:\s*column/.test(css),
+      'comparison header stacks on phones',
+    );
+    assert.equal(
+      (page.match(/className="compare-card"/g) ?? []).length,
+      4,
+      'picker, comparison, loading and error cards use the wrapping header',
+    );
     assert.ok(doc.includes('/saves/:saveId/athletes/:athleteId/compare/:opponentId'), 'routing doc updated');
   });
 });

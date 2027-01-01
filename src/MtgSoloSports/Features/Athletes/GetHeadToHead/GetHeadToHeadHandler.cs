@@ -1,11 +1,16 @@
+using System.Data;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using MtgSoloSports.Persistence.Saves;
+using MtgSoloSports.SimulationKernel.Catalog;
 
 namespace MtgSoloSports.Features.Athletes.GetHeadToHead;
 
 public sealed class GetHeadToHeadHandler
 {
     private const int LatestStageMeetingCount = 10;
+    private const int DefaultOpponentTake = 10;
+    private const int MaxOpponentTake = 20;
     private readonly SaveStore _store;
 
     public GetHeadToHeadHandler(SaveStore store)
@@ -41,6 +46,10 @@ public sealed class GetHeadToHeadHandler
 
         using SaveDbContext context = _store.OpenDbContext(saveId);
         await _store.EnsureMigratedAsync(saveId, cancellationToken).ConfigureAwait(false);
+        await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        SqliteConnection connection = (SqliteConnection)context.Database.GetDbConnection();
+        using SqliteTransaction transaction = connection.BeginTransaction(IsolationLevel.Serializable, deferred: true);
+        await context.Database.UseTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
 
         Dictionary<int, string> names = await LoadNamesAsync(context, athleteId, opponentId, cancellationToken).ConfigureAwait(false);
         if (!names.TryGetValue(athleteId, out string? athleteName))
@@ -56,6 +65,7 @@ public sealed class GetHeadToHeadHandler
         HeadToHeadTotals stage = await LoadStageTotalsAsync(context, athleteId, opponentId, cancellationToken).ConfigureAwait(false);
         HeadToHeadTotals season = await LoadSeasonTotalsAsync(context, athleteId, opponentId, cancellationToken).ConfigureAwait(false);
         List<HeadToHeadStageMeeting> latest = await LoadLatestStageMeetingsAsync(context, athleteId, opponentId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new GetHeadToHeadResponse(
             saveId,
             athleteId,
@@ -66,6 +76,119 @@ public sealed class GetHeadToHeadHandler
             season,
             latest);
     }
+
+    public async Task<GetHeadToHeadOpponentsResponse> HandleOpponentsAsync(
+        Guid saveId,
+        int athleteId,
+        string? query,
+        int? take,
+        CancellationToken cancellationToken = default)
+    {
+        int boundedTake = ValidateOpponentLookup(saveId, athleteId, take);
+        string trimmed = query?.Trim() ?? string.Empty;
+        using SaveDbContext context = _store.OpenDbContext(saveId);
+        await _store.EnsureMigratedAsync(saveId, cancellationToken).ConfigureAwait(false);
+
+        var subject = await context.SaveAthletes
+            .AsNoTracking()
+            .Where(e => e.Id == athleteId)
+            .Select(e => new { e.Id, e.Name })
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (subject is null)
+        {
+            throw new AthleteHeadToHeadNotFoundException($"Athlete {athleteId} does not exist in save '{saveId:D}'.");
+        }
+
+        HeadToHeadAthlete subjectAthlete = new(subject.Id, subject.Name);
+        if (trimmed.Length == 0)
+        {
+            return new GetHeadToHeadOpponentsResponse(saveId, athleteId, subjectAthlete, []);
+        }
+
+        string pattern = $"%{EscapeLike(trimmed)}%";
+        var rows = await context.SaveAthletes
+            .AsNoTracking()
+            .Where(e => e.Id != athleteId && EF.Functions.Like(e.Name, pattern, "\\"))
+            .OrderBy(e => e.Name)
+            .ThenBy(e => e.Id)
+            .Take(boundedTake)
+            .Select(e => new { e.Id, e.Name, e.SportingColor })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        Dictionary<int, CareerInfo> careers = await LoadCareersAsync(context, rows.Select(row => row.Id), cancellationToken).ConfigureAwait(false);
+        List<HeadToHeadOpponent> results = new(rows.Count);
+        foreach (var row in rows)
+        {
+            careers.TryGetValue(row.Id, out CareerInfo? career);
+            results.Add(new HeadToHeadOpponent(
+                row.Id,
+                row.Name,
+                ColorName(row.SportingColor),
+                career?.IsActive ?? false,
+                career?.CurrentLeagueName));
+        }
+
+        return new GetHeadToHeadOpponentsResponse(saveId, athleteId, subjectAthlete, results);
+    }
+
+    private static int ValidateOpponentLookup(Guid saveId, int athleteId, int? take)
+    {
+        if (saveId == Guid.Empty)
+        {
+            throw new ArgumentException("Save id must not be empty.", nameof(saveId));
+        }
+
+        if (athleteId <= 0)
+        {
+            throw new ArgumentException("Athlete id must be positive.", nameof(athleteId));
+        }
+
+        int boundedTake = take ?? DefaultOpponentTake;
+        if (boundedTake is <= 0 or > MaxOpponentTake)
+        {
+            throw new ArgumentException($"take must be 1..{MaxOpponentTake}.", nameof(take));
+        }
+
+        return boundedTake;
+    }
+
+    private static async Task<Dictionary<int, CareerInfo>> LoadCareersAsync(
+        SaveDbContext context,
+        IEnumerable<int> athleteIds,
+        CancellationToken cancellationToken)
+    {
+        List<int> ids = athleteIds.ToList();
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = await context.AthleteCareers
+            .AsNoTracking()
+            .Where(e => ids.Contains(e.SaveAthleteId))
+            .Select(e => new { e.SaveAthleteId, e.IsActive, e.CurrentLeagueName })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        Dictionary<int, CareerInfo> careers = new(rows.Count);
+        foreach (var row in rows)
+        {
+            careers[row.SaveAthleteId] = new CareerInfo(row.IsActive, row.CurrentLeagueName);
+        }
+
+        return careers;
+    }
+
+    private static string EscapeLike(string value) =>
+        value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("%", "\\%", StringComparison.Ordinal)
+            .Replace("_", "\\_", StringComparison.Ordinal);
+
+    private static string ColorName(int color) =>
+        Enum.IsDefined(typeof(SportingColor), color)
+            ? ((SportingColor)color).ToString()
+            : $"Color{color}";
 
     internal static async Task<Dictionary<int, string>> LoadNamesAsync(
         SaveDbContext context,
@@ -169,4 +292,6 @@ public sealed class GetHeadToHeadHandler
             .Take(LatestStageMeetingCount)
             .ToListAsync(cancellationToken);
     }
+
+    private sealed record CareerInfo(bool IsActive, string? CurrentLeagueName);
 }

@@ -4,8 +4,10 @@ import { Card } from '../../shared/ui/Card';
 import { Loading, Notice } from '../../shared/ui/Notice';
 import { AthleteLink, Link } from '../routing/router';
 import { athleteComparePath, athletePath, dashboardPath, savesPath } from '../routing/routes';
-import { fetchAthleteProfile } from './athleteApi';
-import { fetchAthleteSearch, type AthleteSearchResult } from './athleteSearchApi';
+import {
+  fetchAthleteHeadToHeadOpponents,
+  type AthleteHeadToHeadOpponent,
+} from './athleteApi';
 import { useAthleteHeadToHead } from './useAthleteHeadToHead';
 
 function CompareLinks({
@@ -39,7 +41,7 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
   const [loadingSubject, setLoadingSubject] = useState(true);
   const [subjectError, setSubjectError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<AthleteSearchResult[]>([]);
+  const [results, setResults] = useState<AthleteHeadToHeadOpponent[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
@@ -51,12 +53,12 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
     setLoadingSubject(true);
     setSubjectError(null);
 
-    fetchAthleteProfile(saveId, athleteId, signal)
-      .then((profile) => {
+    fetchAthleteHeadToHeadOpponents(saveId, athleteId, '', signal)
+      .then((response) => {
         if (cancelled || signal.aborted) {
           return;
         }
-        setName(profile.card.name);
+        setName(response.athlete.name);
         setLoadingSubject(false);
       })
       .catch((failure: unknown) => {
@@ -95,7 +97,7 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
     setSearchError(null);
     setSearched(false);
 
-    fetchAthleteSearch(saveId, { q: trimmed, take: 10, sort: 'name', dir: 'asc' }, signal)
+    fetchAthleteHeadToHeadOpponents(saveId, athleteId, trimmed, signal)
       .then((response) => {
         if (cancelled || signal.aborted) {
           return;
@@ -145,7 +147,7 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
 
   return (
     <div className="dashboard">
-      <Card eyebrow="Compare athletes" title="Choose an opponent">
+      <Card eyebrow="Compare athletes" title="Choose an opponent" className="compare-card">
         <p>
           First athlete:{' '}
           <Link to={athletePath(saveId, athleteId)}>{name ?? `Athlete ${athleteId}`}</Link>. Search by
@@ -227,7 +229,7 @@ function HeadToHeadView({
 
   if (state.loading && !state.data) {
     return (
-      <Card eyebrow="Compare athletes" title="Head to head" action={actions}>
+      <Card eyebrow="Compare athletes" title="Head to head" action={actions} className="compare-card">
         <Loading label="Loading head-to-head comparison…" />
       </Card>
     );
@@ -235,7 +237,7 @@ function HeadToHeadView({
 
   if (state.error || !state.data) {
     return (
-      <Card eyebrow="Compare athletes" title="Head to head" action={actions}>
+      <Card eyebrow="Compare athletes" title="Head to head" action={actions} className="compare-card">
         <Notice tone="error" title={state.notFound ? 'Comparison unavailable' : 'Could not compare athletes'}>
           <p>{state.error ?? 'That comparison is not available.'}</p>
           <p className="live-buttons">
@@ -259,7 +261,7 @@ function HeadToHeadView({
 
   return (
     <div className="dashboard">
-      <Card eyebrow="Compare athletes" title="Head to head" action={actions}>
+      <Card eyebrow="Compare athletes" title="Head to head" action={actions} className="compare-card">
         <p className="compare-names">
           <AthleteLink saveId={saveId} athleteId={data.athlete.athleteId} name={data.athlete.name} />
           <span aria-hidden="true">vs</span>

@@ -150,6 +150,52 @@ public sealed class AthleteHeadToHeadTests
     }
 
     [Fact]
+    public async Task HeadToHead_OpponentLookup_ReturnsBoundedNamesWithoutHistoricalReads()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-lookup-");
+        try
+        {
+            (int athleteId, int opponentId) = await FirstSharedPairAsync(store, saveId, seasonNumber: 1);
+            string athleteName = await AthleteNameAsync(store, saveId, athleteId);
+            string opponentName = await AthleteNameAsync(store, saveId, opponentId);
+            RecordingSaveCommandInterceptor recorder = new();
+            SaveStore recordingStore = CreateRecordingStore(root, recorder);
+            await recordingStore.EnsureMigratedAsync(saveId);
+            recorder.Commands.Clear();
+            GetHeadToHeadHandler handler = new(recordingStore);
+
+            GetHeadToHeadOpponentsResponse response = await handler.HandleOpponentsAsync(saveId, athleteId, opponentName, 10);
+
+            response.Athlete.ShouldBe(new HeadToHeadAthlete(athleteId, athleteName));
+            response.Results.ShouldContain(row => row.AthleteId == opponentId && row.Name == opponentName);
+            response.Results.ShouldAllBe(row => row.AthleteId != athleteId);
+            response.Results.Count.ShouldBeLessThanOrEqualTo(10);
+            response.Results.ShouldBe(response.Results.OrderBy(row => row.Name, StringComparer.Ordinal).ThenBy(row => row.AthleteId));
+            recorder.Commands.ShouldNotBeEmpty();
+            recorder.Commands.Count.ShouldBeLessThanOrEqualTo(3);
+            foreach (string command in recorder.Commands)
+            {
+                command.ShouldNotContain("StageStandings");
+                command.ShouldNotContain("SeasonStandings");
+                command.ShouldNotContain("Honours");
+                command.ShouldNotContain("Rounds");
+                command.ShouldNotContain("AthleteSeasonSummaries");
+                command.ShouldNotContain("ColorCup");
+                command.ShouldNotContain("TypeCup");
+                command.ShouldNotContain("ChaosCup");
+            }
+
+            GetHeadToHeadOpponentsResponse empty = await handler.HandleOpponentsAsync(saveId, athleteId, "   ", 10);
+            empty.Athlete.ShouldBe(new HeadToHeadAthlete(athleteId, athleteName));
+            empty.Results.ShouldBeEmpty();
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
     public async Task HeadToHead_Endpoint_ReturnsValidationAndNotFoundStatuses()
     {
         var (factory, root) = CreateFactory();
@@ -165,6 +211,15 @@ public sealed class AthleteHeadToHeadTests
             payload!.Stage.Meetings.ShouldBe(payload.Stage.AthleteFinishedAhead + payload.Stage.OpponentFinishedAhead);
             payload.Season.Meetings.ShouldBe(payload.Season.AthleteFinishedAhead + payload.Season.OpponentFinishedAhead);
 
+            using HttpResponseMessage lookup = await client.GetAsync(
+                $"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?q={Uri.EscapeDataString(payload.Opponent.Name)}&take=10");
+            lookup.StatusCode.ShouldBe(HttpStatusCode.OK);
+            OpponentsPayload? opponents = await lookup.Content.ReadFromJsonAsync<OpponentsPayload>();
+            opponents.ShouldNotBeNull();
+            opponents!.Athlete.AthleteId.ShouldBe(1);
+            opponents.Results.ShouldContain(row => row.AthleteId == 2 && row.Name == payload.Opponent.Name);
+            opponents.Results.ShouldAllBe(row => row.AthleteId != 1);
+
             using HttpResponseMessage same = await client.GetAsync($"/api/saves/{saveId:D}/athletes/1/head-to-head/1");
             same.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
             (await same.Content.ReadAsStringAsync()).ShouldContain("cannot be compared");
@@ -178,6 +233,10 @@ public sealed class AthleteHeadToHeadTests
                 ($"/api/saves/{Guid.NewGuid():D}/athletes/1/head-to-head/2", HttpStatusCode.NotFound),
                 ($"/api/saves/{saveId:D}/athletes/999999/head-to-head/1", HttpStatusCode.NotFound),
                 ($"/api/saves/{saveId:D}/athletes/1/head-to-head/999999", HttpStatusCode.NotFound),
+                ($"/api/saves/{saveId:D}/athletes/0/head-to-head/opponents", HttpStatusCode.BadRequest),
+                ($"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?take=0", HttpStatusCode.BadRequest),
+                ($"/api/saves/{Guid.NewGuid():D}/athletes/1/head-to-head/opponents", HttpStatusCode.NotFound),
+                ($"/api/saves/{saveId:D}/athletes/999999/head-to-head/opponents", HttpStatusCode.NotFound),
             ];
             foreach ((string url, HttpStatusCode expected) in cases)
             {
@@ -493,6 +552,19 @@ public sealed class AthleteHeadToHeadTests
         int StageNumber,
         int AthleteRank,
         int OpponentRank);
+
+    private sealed record OpponentsPayload(
+        Guid SaveId,
+        int AthleteId,
+        HeadToHeadAthletePayload Athlete,
+        IReadOnlyList<OpponentPayload> Results);
+
+    private sealed record OpponentPayload(
+        int AthleteId,
+        string Name,
+        string SportingColorName,
+        bool IsActive,
+        string? CurrentLeagueName);
 
     private sealed class RecordingSaveCommandInterceptor : SaveSqliteConnectionInterceptor, IDbCommandInterceptor
     {
