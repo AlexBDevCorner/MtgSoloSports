@@ -106,11 +106,13 @@ public sealed class GetHeadToHeadHandler
             return new GetHeadToHeadOpponentsResponse(saveId, athleteId, subjectAthlete, []);
         }
 
-        string pattern = $"%{EscapeLike(trimmed)}%";
+        string escaped = EscapeLike(trimmed);
+        string pattern = $"%{escaped}%";
         var rows = await context.SaveAthletes
             .AsNoTracking()
             .Where(e => e.Id != athleteId && EF.Functions.Like(e.Name, pattern, "\\"))
-            .OrderBy(e => e.Name)
+            .OrderBy(e => EF.Functions.Like(e.Name, escaped, "\\") ? 0 : 1)
+            .ThenBy(e => e.Name)
             .ThenBy(e => e.Id)
             .Take(boundedTake)
             .Select(e => new { e.Id, e.Name, e.SportingColor })
@@ -172,6 +174,43 @@ public sealed class GetHeadToHeadHandler
             .ConfigureAwait(false);
         Dictionary<int, CareerInfo> careers = new(rows.Count);
         foreach (var row in rows)
+        {
+            careers[row.SaveAthleteId] = new CareerInfo(row.IsActive, row.CurrentLeagueName);
+        }
+
+        List<int> missingIds = ids.Where(id => !careers.ContainsKey(id)).ToList();
+        if (missingIds.Count == 0)
+        {
+            return careers;
+        }
+
+        int? latestSeasonId = await context.Seasons
+            .AsNoTracking()
+            .OrderByDescending(e => e.SeasonNumber)
+            .Select(e => (int?)e.Id)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (!latestSeasonId.HasValue)
+        {
+            return careers;
+        }
+
+        var memberships = await (
+                from membership in context.SeasonMemberships.AsNoTracking()
+                join league in context.Leagues.AsNoTracking()
+                    on membership.LeagueId equals (int?)league.Id into leagues
+                from league in leagues.DefaultIfEmpty()
+                where membership.SeasonId == latestSeasonId.Value
+                    && missingIds.Contains(membership.SaveAthleteId)
+                select new
+                {
+                    membership.SaveAthleteId,
+                    IsActive = membership.LeagueId != null,
+                    CurrentLeagueName = league == null ? null : league.Name,
+                })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var row in memberships)
         {
             careers[row.SaveAthleteId] = new CareerInfo(row.IsActive, row.CurrentLeagueName);
         }

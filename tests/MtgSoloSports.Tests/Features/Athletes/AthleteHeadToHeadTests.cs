@@ -170,7 +170,9 @@ public sealed class AthleteHeadToHeadTests
             response.Results.ShouldContain(row => row.AthleteId == opponentId && row.Name == opponentName);
             response.Results.ShouldAllBe(row => row.AthleteId != athleteId);
             response.Results.Count.ShouldBeLessThanOrEqualTo(10);
-            response.Results.ShouldBe(response.Results.OrderBy(row => row.Name, StringComparer.Ordinal).ThenBy(row => row.AthleteId));
+            response.Results[0].AthleteId.ShouldBe(opponentId);
+            response.Results.Skip(1).ShouldBe(
+                response.Results.Skip(1).OrderBy(row => row.Name, StringComparer.Ordinal).ThenBy(row => row.AthleteId));
             recorder.Commands.ShouldNotBeEmpty();
             recorder.Commands.Count.ShouldBeLessThanOrEqualTo(3);
             foreach (string command in recorder.Commands)
@@ -193,6 +195,133 @@ public sealed class AthleteHeadToHeadTests
         {
             TestSaveStores.DeleteRoot(root);
         }
+    }
+
+    [Fact]
+    public async Task HeadToHead_OpponentLookup_FindsExactMatchBeforeLimit()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-exact-");
+        try
+        {
+            (int subjectId, int targetId) = await FirstSharedPairAsync(store, saveId, seasonNumber: 1);
+            string targetName = await AthleteNameAsync(store, saveId, targetId);
+            using (SaveDbContext context = store.OpenDbContext(saveId))
+            {
+                List<SaveAthleteEntity> others = await context.SaveAthletes
+                    .Where(e => e.Id != subjectId && e.Id != targetId)
+                    .OrderBy(e => e.Id)
+                    .Take(10)
+                    .ToListAsync();
+                for (int i = 0; i < others.Count; i++)
+                {
+                    others[i].Name = $"0-{i:D2} {targetName}";
+                }
+
+                await context.SaveChangesAsync();
+            }
+
+            GetHeadToHeadOpponentsResponse response = await new GetHeadToHeadHandler(store)
+                .HandleOpponentsAsync(saveId, subjectId, targetName, 10);
+
+            response.Results.Count.ShouldBe(10);
+            response.Results[0].AthleteId.ShouldBe(targetId);
+            response.Results[0].Name.ShouldBe(targetName);
+            response.Results.Skip(1).ShouldAllBe(row => row.Name.EndsWith(targetName, StringComparison.Ordinal));
+            response.Results.Skip(1).ShouldBe(
+                response.Results.Skip(1).OrderBy(row => row.Name, StringComparer.Ordinal).ThenBy(row => row.AthleteId));
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task HeadToHead_OpponentLookup_FallsBackToLatestMemberships_WhenCareersMissing()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-nocareer-");
+        try
+        {
+            MembershipFixture fixture = await DeleteCareersAndLoadLatestMembershipFixtureAsync(store, saveId);
+            RecordingSaveCommandInterceptor recorder = new();
+            SaveStore recordingStore = CreateRecordingStore(root, recorder);
+            await recordingStore.EnsureMigratedAsync(saveId);
+            recorder.Commands.Clear();
+            GetHeadToHeadHandler handler = new(recordingStore);
+
+            GetHeadToHeadOpponentsResponse activeResponse = await handler.HandleOpponentsAsync(
+                saveId, fixture.SubjectId, fixture.ActiveName, 10);
+            activeResponse.Results.ShouldContain(row =>
+                row.AthleteId == fixture.ActiveAthleteId
+                && row.IsActive
+                && row.CurrentLeagueName == fixture.ActiveLeagueName);
+            recorder.Commands.ShouldNotBeEmpty();
+            recorder.Commands.Count.ShouldBeLessThanOrEqualTo(5);
+            recorder.Commands.ShouldContain(command => command.Contains("SeasonMemberships", StringComparison.Ordinal));
+            foreach (string command in recorder.Commands)
+            {
+                command.ShouldNotContain("StageStandings");
+                command.ShouldNotContain("SeasonStandings");
+                command.ShouldNotContain("Rounds");
+            }
+
+            GetHeadToHeadOpponentsResponse poolResponse = await handler.HandleOpponentsAsync(
+                saveId, fixture.SubjectId, fixture.PoolName, 10);
+            poolResponse.Results.ShouldContain(row =>
+                row.AthleteId == fixture.PoolAthleteId
+                && !row.IsActive
+                && row.CurrentLeagueName == null);
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    private static async Task<MembershipFixture> DeleteCareersAndLoadLatestMembershipFixtureAsync(
+        SaveStore store,
+        Guid saveId)
+    {
+        using SaveDbContext context = store.OpenDbContext(saveId);
+        int seasonId = await context.Seasons
+            .AsNoTracking()
+            .Where(e => e.SeasonNumber == 1)
+            .Select(e => e.Id)
+            .SingleAsync().ConfigureAwait(false);
+        var active = await context.SeasonMemberships
+            .AsNoTracking()
+            .Where(e => e.SeasonId == seasonId && e.LeagueId != null)
+            .OrderBy(e => e.SaveAthleteId)
+            .Select(e => new { e.SaveAthleteId, LeagueId = e.LeagueId!.Value })
+            .FirstAsync().ConfigureAwait(false);
+        string activeLeagueName = await context.Leagues
+            .AsNoTracking()
+            .Where(e => e.Id == active.LeagueId)
+            .Select(e => e.Name)
+            .SingleAsync().ConfigureAwait(false);
+        int poolAthleteId = await context.SeasonMemberships
+            .AsNoTracking()
+            .Where(e => e.SeasonId == seasonId && e.LeagueId == null)
+            .OrderBy(e => e.SaveAthleteId)
+            .Select(e => e.SaveAthleteId)
+            .FirstAsync().ConfigureAwait(false);
+        string activeName = await AthleteNameAsync(store, saveId, active.SaveAthleteId).ConfigureAwait(false);
+        string poolName = await AthleteNameAsync(store, saveId, poolAthleteId).ConfigureAwait(false);
+        int subjectId = await context.SaveAthletes
+            .AsNoTracking()
+            .Where(e => e.Id != active.SaveAthleteId && e.Id != poolAthleteId)
+            .OrderBy(e => e.Id)
+            .Select(e => e.Id)
+            .FirstAsync().ConfigureAwait(false);
+
+        await context.AthleteCareers.ExecuteDeleteAsync().ConfigureAwait(false);
+        return new MembershipFixture(
+            subjectId,
+            active.SaveAthleteId,
+            activeName,
+            activeLeagueName,
+            poolAthleteId,
+            poolName);
     }
 
     [Fact]
@@ -515,6 +644,14 @@ public sealed class AthleteHeadToHeadTests
             }));
         return (factory, root);
     }
+
+    private sealed record MembershipFixture(
+        int SubjectId,
+        int ActiveAthleteId,
+        string ActiveName,
+        string ActiveLeagueName,
+        int PoolAthleteId,
+        string PoolName);
 
     private sealed record StageGroup(int LeagueId, int SaveAthleteId);
 
