@@ -177,7 +177,12 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
           </Notice>
         ) : null}
         {results.length > 0 ? (
-          <div className="table-wrap">
+          <div
+            className="table-wrap"
+            role="region"
+            aria-label="Matching athletes"
+            tabIndex={0}
+          >
             <table className="data-table">
               <thead>
                 <tr>
@@ -277,7 +282,12 @@ function HeadToHeadView({
           </Notice>
         ) : (
           <>
-            <div className="table-wrap">
+            <div
+              className="table-wrap"
+              role="region"
+              aria-label="League meeting totals"
+              tabIndex={0}
+            >
               <table className="data-table compare-table">
                 <thead>
                   <tr>
@@ -317,7 +327,12 @@ function HeadToHeadView({
             {data.latestStageMeetings.length === 0 ? (
               <p className="muted">No stage meetings to show.</p>
             ) : (
-              <div className="table-wrap">
+              <div
+                className="table-wrap"
+                role="region"
+                aria-label="Latest stage meetings"
+                tabIndex={0}
+              >
                 <table className="data-table">
                   <thead>
                     <tr>

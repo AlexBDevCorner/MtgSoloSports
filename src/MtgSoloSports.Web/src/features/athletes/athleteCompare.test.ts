@@ -154,6 +154,11 @@ describe('MSS-160 comparison page', () => {
       assert.ok(text.includes(`"href":"${athletePath(saveId, 7)}"`));
       assert.ok(text.includes(`"href":"${athleteComparePath(saveId, 42)}"`));
       assert.ok(text.includes('Choose different opponent'));
+      for (const region of ['League meeting totals', 'Latest stage meetings']) {
+        const wrapper = renderer.root.findByProps({ 'aria-label': region });
+        assert.equal(wrapper.props.role, 'region');
+        assert.equal(wrapper.props.tabIndex, 0);
+      }
     } finally {
       await act(async () => {
         renderer.unmount();
@@ -324,6 +329,9 @@ describe('MSS-160 comparison page', () => {
       assert.ok(text.includes('Bolt'));
       assert.ok(text.includes(`"href":"${athleteComparePath(saveId, 42, 7)}"`));
       assert.ok(!text.includes(`"href":"${athleteComparePath(saveId, 42, 42)}"`));
+      assert.ok(text.includes('"aria-label":"Matching athletes"'));
+      assert.ok(text.includes('"role":"region"'));
+      assert.ok(text.includes('"tabIndex":0'));
       assert.ok(requested.every((url) => url.includes('/head-to-head/opponents')));
       assert.ok(!requested.some((url) => url.includes('/athletes/search')));
       assert.ok(!requested.some((url) => /\/athletes\/42(?:\?|$)/.test(url)));

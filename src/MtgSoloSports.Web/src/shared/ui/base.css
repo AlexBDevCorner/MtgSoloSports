@@ -413,6 +413,32 @@ a.rail-link:hover {
   max-width: 100%;
 }
 
+.athlete-header > .card-head {
+  flex-wrap: wrap;
+}
+
+.athlete-header > .card-head > .card-heading {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.athlete-header > .card-head > .card-heading .card-title {
+  overflow-wrap: break-word;
+}
+
+.athlete-header > .card-head > .card-action {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+
+.athlete-header > .card-head > .card-action .live-buttons {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .compare-table th.compare-meeting-label {
   color: var(--text);
   font-size: 13px;
@@ -1775,6 +1801,21 @@ code {
   }
 
   .compare-card > .card-head > .card-action {
+    flex: 0 1 auto;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .athlete-header > .card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .athlete-header > .card-head > .card-heading {
+    flex: 0 1 auto;
+  }
+
+  .athlete-header > .card-head > .card-action {
     flex: 0 1 auto;
     width: 100%;
     justify-content: flex-start;
