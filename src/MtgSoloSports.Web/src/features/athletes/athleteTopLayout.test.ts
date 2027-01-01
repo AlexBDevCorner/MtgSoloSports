@@ -188,4 +188,27 @@ describe('MSS-082 athlete top region: Profile beside History', () => {
       /@media \(max-width: 1400px\)[\s\S]*?\.athlete-top > \.athlete-header\s*\{[^}]*height:\s*auto/,
     );
   });
+
+  it('shrinks and wraps profile actions within the pane', () => {
+    assert.match(
+      baseCss,
+      /\.athlete-header > \.card-head > \.card-action\s*\{[^}]*flex:\s*0 1 auto/,
+    );
+    assert.match(
+      baseCss,
+      /\.athlete-header > \.card-head > \.card-action\s*\{[^}]*min-width:\s*0/,
+    );
+    assert.match(
+      baseCss,
+      /\.athlete-header > \.card-head > \.card-action\s*\{[^}]*max-width:\s*100%/,
+    );
+    assert.match(
+      baseCss,
+      /\.athlete-header > \.card-head > \.card-action \.live-buttons\s*\{[^}]*max-width:\s*100%/,
+    );
+    assert.match(
+      baseCss,
+      /@media \(max-width: 640px\)[\s\S]*?\.athlete-header > \.card-head\s*\{[^}]*flex-direction:\s*column/,
+    );
+  });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { AthleteComparePage } from './features/athletes/AthleteComparePage';
 import { AthleteProfilePage } from './features/athletes/AthleteProfilePage';
 import { AthleteSearchPage } from './features/athletes/AthleteSearchPage';
 import { useAthleteProfile } from './features/athletes/useAthleteProfile';
@@ -78,6 +79,7 @@ function viewForRoute(route: Route): View {
     case 'athletes':
       return 'athletes';
     case 'athlete':
+    case 'athleteCompare':
     case 'invalidAthlete':
       return 'athlete';
     default:
@@ -673,6 +675,15 @@ export default function App() {
             athleteId={route.athleteId}
             rawAthleteId={route.rawAthleteId}
             state={athlete}
+          />
+        );
+      case 'athleteCompare':
+        return (
+          <AthleteComparePage
+            key={`${saveId}/${route.athleteId}`}
+            saveId={saveId}
+            athleteId={route.athleteId}
+            opponentId={route.opponentId}
           />
         );
       case 'invalidAthlete':

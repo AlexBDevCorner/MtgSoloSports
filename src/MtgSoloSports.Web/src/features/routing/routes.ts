@@ -27,6 +27,7 @@
  * - `/saves/:saveId/cups/:cup/teams/:teamKey` (`cup` = `color` | `type`) -> one Cup team's history
  * - `/saves/:saveId/athletes?{search}` -> athlete search/browse (MSS-052)
  * - `/saves/:saveId/athletes/:athleteId`
+ * - `/saves/:saveId/athletes/:athleteId/compare[/:opponentId]` -> head-to-head comparison (MSS-160)
  *
  * Query-string scheme (minimal, documented):
  * - Live uses `league` (league id) and `round` (round number). Absent values
@@ -182,6 +183,12 @@ export type Route =
   | { name: 'cups'; saveId: string; view: CupsView }
   | { name: 'athletes'; saveId: string; search: string }
   | { name: 'athlete'; saveId: string; athleteId: number; rawAthleteId: string }
+  | {
+      name: 'athleteCompare';
+      saveId: string;
+      athleteId: number;
+      opponentId: number | null;
+    }
   | { name: 'invalidAthlete'; saveId: string; rawAthleteId: string }
   | { name: 'notFound'; path: string };
 
@@ -396,6 +403,18 @@ export function athletePath(saveId: string, athleteId: number): string {
 }
 
 /**
+ * Head-to-head comparison for one athlete, with or without a chosen opponent.
+ */
+export function athleteComparePath(
+  saveId: string,
+  athleteId: number,
+  opponentId?: number | null,
+): string {
+  const base = `/saves/${encodeURIComponent(saveId)}/athletes/${athleteId}/compare`;
+  return opponentId === undefined || opponentId === null ? base : `${base}/${opponentId}`;
+}
+
+/**
  * Athlete search/browse entry point, e.g.
  * `/saves/:saveId/athletes?q=faerie&minNonPool=5&sort=honours&dir=desc`.
  * Free text, filters, sort and pagination are reflected in the URL and
@@ -486,6 +505,7 @@ export function routeSaveId(route: Route): string | null {
     case 'reports':
     case 'cups':
     case 'athlete':
+    case 'athleteCompare':
     case 'invalidAthlete':
     case 'athletes':
       return route.saveId;
@@ -824,6 +844,22 @@ export function parseRoute(pathname: string, search: string): Route {
     case 'athletes': {
       if (segments.length === 3) {
         return { name: 'athletes', saveId, search: search.startsWith('?') ? search : search ? `?${search}` : '' };
+      }
+      if ((segments.length === 5 || segments.length === 6) && segments[4] === 'compare') {
+        const raw = segments[3] ?? '';
+        const parsed = parsePositiveInt(raw);
+        if (parsed === null) {
+          return { name: 'invalidAthlete', saveId, rawAthleteId: raw };
+        }
+        if (segments.length === 5) {
+          return { name: 'athleteCompare', saveId, athleteId: parsed, opponentId: null };
+        }
+        const rawOpponent = segments[5] ?? '';
+        const opponent = parsePositiveInt(rawOpponent);
+        if (opponent === null) {
+          return { name: 'invalidAthlete', saveId, rawAthleteId: rawOpponent };
+        }
+        return { name: 'athleteCompare', saveId, athleteId: parsed, opponentId: opponent };
       }
       if (segments.length !== 4) {
         return { name: 'notFound', path: pathname + search };

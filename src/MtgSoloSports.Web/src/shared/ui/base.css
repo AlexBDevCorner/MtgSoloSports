@@ -377,6 +377,77 @@ a.rail-link:hover {
   height: 168px;
 }
 
+.compare-names {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: 16px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.compare-card > .card-head {
+  flex-wrap: wrap;
+}
+
+.compare-card > .card-head > .card-heading {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.compare-card > .card-head > .card-heading .card-title {
+  overflow-wrap: break-word;
+}
+
+.compare-card > .card-head > .card-action {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+
+.compare-card > .card-head > .card-action .live-buttons {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.athlete-header > .card-head {
+  flex-wrap: wrap;
+}
+
+.athlete-header > .card-head > .card-heading {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.athlete-header > .card-head > .card-heading .card-title {
+  overflow-wrap: break-word;
+}
+
+.athlete-header > .card-head > .card-action {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+
+.athlete-header > .card-head > .card-action .live-buttons {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.compare-table th.compare-meeting-label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
 /* Athlete top region (MSS-082): Profile left, History right on desktop.
    A leading 3-column region where the compact profile spans one normal
    column and History spans the remaining two, so season-by-season rows
@@ -1718,6 +1789,36 @@ code {
   .page-grid--panels .data-table td {
     padding: 4px 6px;
     font-size: 12px;
+  }
+
+  .compare-card > .card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .compare-card > .card-head > .card-heading {
+    flex: 0 1 auto;
+  }
+
+  .compare-card > .card-head > .card-action {
+    flex: 0 1 auto;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .athlete-header > .card-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .athlete-header > .card-head > .card-heading {
+    flex: 0 1 auto;
+  }
+
+  .athlete-header > .card-head > .card-action {
+    flex: 0 1 auto;
+    width: 100%;
+    justify-content: flex-start;
   }
 }
 

@@ -25,6 +25,12 @@ buttons remain for actions (simulate, reveal, import) and selectors.
 - `/saves/:saveId/cups/:cup/:season` — one Cup edition (`cup` = `color` | `type` | `chaos`; MSS-111 lists Chaos alongside Color/Type with official-only champion/podium).
 - `/saves/:saveId/cups/:cup/teams/:teamKey` — one Cup team's history (`cup` = `color` | `type`; Chaos has no team histories).
 - `/saves/:saveId/athletes/:athleteId`
+- `/saves/:saveId/athletes/:athleteId/compare` — choose an opponent by name.
+- `/saves/:saveId/athletes/:athleteId/compare/:opponentId` — head-to-head
+  league comparison (MSS-160). The URL is copyable, reloadable and survives
+  Back/Forward; both athlete names link to their profiles and a link returns
+  to opponent selection. Unknown, same-athlete and non-positive ids render
+  readable notices with recovery links.
 - `/saves/:saveId/qualifiers?season=<n>` — qualifier overview (MSS-060): one
   row per qualifier of the transition (1 for v1 saves, 17 for tiered saves:
   Superleague plus 8 F1↔F2 and 8 F2↔F3 colors) with completion state from

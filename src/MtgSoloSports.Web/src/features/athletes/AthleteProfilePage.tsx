@@ -13,6 +13,7 @@ import {
 } from '../../shared/displayLabels';
 import { Link } from '../routing/router';
 import {
+  athleteComparePath,
   chaosLivePath,
   cupEditionPath,
   dashboardPath,
@@ -212,6 +213,9 @@ export function AthleteProfilePage({
         className="athlete-header"
         action={
           <span className="live-buttons">
+            <Link to={athleteComparePath(saveId, athleteId)} className="ghost-button">
+              Compare
+            </Link>{' '}
             <Link to={livePath(saveId)} className="ghost-button">
               Back to live
             </Link>{' '}
