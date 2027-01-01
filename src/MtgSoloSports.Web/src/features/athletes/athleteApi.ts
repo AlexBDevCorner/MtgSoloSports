@@ -175,6 +175,36 @@ export interface AthleteRecordHoldings {
   athleteId: number;
   holdings: AthleteRecordHolding[];
 }
+export interface AthleteHeadToHeadAthlete {
+  athleteId: number;
+  name: string;
+}
+
+export interface AthleteHeadToHeadTotals {
+  meetings: number;
+  athleteFinishedAhead: number;
+  opponentFinishedAhead: number;
+}
+
+export interface AthleteHeadToHeadStageMeeting {
+  seasonNumber: number;
+  leagueId: number;
+  leagueName: string;
+  stageNumber: number;
+  athleteRank: number;
+  opponentRank: number;
+}
+
+export interface AthleteHeadToHead {
+  saveId: string;
+  athleteId: number;
+  opponentId: number;
+  athlete: AthleteHeadToHeadAthlete;
+  opponent: AthleteHeadToHeadAthlete;
+  stage: AthleteHeadToHeadTotals;
+  season: AthleteHeadToHeadTotals;
+  latestStageMeetings: AthleteHeadToHeadStageMeeting[];
+}
 
 export interface CurrentStandingRow {
   athleteId: number;
@@ -222,6 +252,18 @@ export async function fetchAthleteRecordHoldings(
 ): Promise<AthleteRecordHoldings> {
   return fetchJson<AthleteRecordHoldings>(
     `/api/saves/${saveId}/athletes/${athleteId}/record-holdings`,
+    { signal },
+  );
+}
+
+export async function fetchAthleteHeadToHead(
+  saveId: string,
+  athleteId: number,
+  opponentId: number,
+  signal?: AbortSignal,
+): Promise<AthleteHeadToHead> {
+  return fetchJson<AthleteHeadToHead>(
+    `/api/saves/${saveId}/athletes/${athleteId}/head-to-head/${opponentId}`,
     { signal },
   );
 }
