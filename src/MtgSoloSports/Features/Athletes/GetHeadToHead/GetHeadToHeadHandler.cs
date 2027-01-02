@@ -88,7 +88,6 @@ public sealed class GetHeadToHeadHandler
         CancellationToken cancellationToken = default)
     {
         int boundedTake = ValidateOpponentLookup(saveId, athleteId, take);
-        string trimmed = query?.Trim() ?? string.Empty;
         using SaveDbContext context = _store.OpenDbContext(saveId);
         await _store.EnsureMigratedAsync(saveId, cancellationToken).ConfigureAwait(false);
 
@@ -104,8 +103,8 @@ public sealed class GetHeadToHeadHandler
         }
 
         HeadToHeadAthlete subjectAthlete = new(subject.Id, subject.Name);
-        string foldedQuery = FoldName(trimmed);
-        if (trimmed.Length == 0 || foldedQuery.Length == 0)
+        string foldedQuery = FoldName(query ?? string.Empty).Trim();
+        if (foldedQuery.Length == 0)
         {
             return new GetHeadToHeadOpponentsResponse(saveId, athleteId, subjectAthlete, []);
         }

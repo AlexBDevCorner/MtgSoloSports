@@ -400,6 +400,7 @@ public sealed class AthleteHeadToHeadTests
                 ("", 10),
                 ("   ", 10),
                 ("\u0301", 10),
+                ("\u0301 \u0301", 10),
             ];
             foreach ((string? query, int? take) in emptyCases)
             {

@@ -116,6 +116,19 @@ async function flush(rounds = 4): Promise<void> {
   }
 }
 
+function SnapshotOnCommit({
+  onCommit,
+  children,
+}: {
+  onCommit: () => void;
+  children?: React.ReactNode;
+}): React.ReactElement {
+  React.useLayoutEffect(() => {
+    onCommit();
+  });
+  return React.createElement(React.Fragment, null, children);
+}
+
 function mockFetch(implementation: (input: string) => unknown): () => void {
   const original = globalThis.fetch;
   (globalThis as unknown as { fetch: unknown }).fetch = (input: unknown) => {
@@ -440,10 +453,19 @@ describe('MSS-160 comparison page', () => {
       input.endsWith('/head-to-head/2') ? first.promise : second.promise,
     );
     let renderer!: ReactTestRenderer;
+    const snapshots: string[] = [];
+    let capture = false;
+    const captureCommit = () => {
+      if (capture) {
+        snapshots.push(visible(renderer));
+      }
+    };
     try {
       await act(async () => {
         renderer = create(
-          React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 2 }),
+          React.createElement(SnapshotOnCommit, { onCommit: captureCommit },
+            React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 2 }),
+          ),
         );
       });
       await act(async () => {
@@ -452,13 +474,21 @@ describe('MSS-160 comparison page', () => {
       await flush();
       assert.ok(visible(renderer).includes('First Rival'));
 
+      capture = true;
       await act(async () => {
         renderer.update(
-          React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 3 }),
+          React.createElement(SnapshotOnCommit, { onCommit: captureCommit },
+            React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 3 }),
+          ),
         );
       });
+      capture = false;
       await flush(2);
       const loadingText = visible(renderer);
+      assert.ok(snapshots.length > 0);
+      assert.ok(snapshots[0].includes('Loading head-to-head comparison'));
+      assert.ok(!snapshots[0].includes('First Rival'));
+      assert.ok(!snapshots[0].includes('P11'));
       assert.ok(loadingText.includes('Loading head-to-head comparison'));
       assert.ok(!loadingText.includes('First Rival'));
       assert.ok(!loadingText.includes('P11'));
@@ -485,10 +515,19 @@ describe('MSS-160 comparison page', () => {
       input.endsWith('/head-to-head/2') ? failed.promise : next.promise,
     );
     let renderer!: ReactTestRenderer;
+    const snapshots: string[] = [];
+    let capture = false;
+    const captureCommit = () => {
+      if (capture) {
+        snapshots.push(visible(renderer));
+      }
+    };
     try {
       await act(async () => {
         renderer = create(
-          React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 2 }),
+          React.createElement(SnapshotOnCommit, { onCommit: captureCommit },
+            React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 2 }),
+          ),
         );
       });
       await act(async () => {
@@ -497,13 +536,20 @@ describe('MSS-160 comparison page', () => {
       await flush();
       assert.ok(visible(renderer).includes('no longer exists'));
 
+      capture = true;
       await act(async () => {
         renderer.update(
-          React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 3 }),
+          React.createElement(SnapshotOnCommit, { onCommit: captureCommit },
+            React.createElement(AthleteComparePage, { saveId, athleteId: 42, opponentId: 3 }),
+          ),
         );
       });
+      capture = false;
       await flush(2);
       const loadingText = visible(renderer);
+      assert.ok(snapshots.length > 0);
+      assert.ok(snapshots[0].includes('Loading head-to-head comparison'));
+      assert.ok(!snapshots[0].includes('no longer exists'));
       assert.ok(loadingText.includes('Loading head-to-head comparison'));
       assert.ok(!loadingText.includes('no longer exists'));
 
