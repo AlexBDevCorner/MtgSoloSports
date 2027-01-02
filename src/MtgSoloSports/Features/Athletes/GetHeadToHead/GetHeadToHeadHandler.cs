@@ -1,4 +1,6 @@
 using System.Data;
+using System.Globalization;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using MtgSoloSports.Persistence.Saves;
@@ -11,6 +13,7 @@ public sealed class GetHeadToHeadHandler
     private const int LatestStageMeetingCount = 10;
     private const int DefaultOpponentTake = 10;
     private const int MaxOpponentTake = 20;
+    private const string FoldFunctionName = "mss_head_to_head_fold";
     private readonly SaveStore _store;
 
     public GetHeadToHeadHandler(SaveStore store)
@@ -85,7 +88,6 @@ public sealed class GetHeadToHeadHandler
         CancellationToken cancellationToken = default)
     {
         int boundedTake = ValidateOpponentLookup(saveId, athleteId, take);
-        string trimmed = query?.Trim() ?? string.Empty;
         using SaveDbContext context = _store.OpenDbContext(saveId);
         await _store.EnsureMigratedAsync(saveId, cancellationToken).ConfigureAwait(false);
 
@@ -101,21 +103,29 @@ public sealed class GetHeadToHeadHandler
         }
 
         HeadToHeadAthlete subjectAthlete = new(subject.Id, subject.Name);
-        if (trimmed.Length == 0)
+        string foldedQuery = FoldName(query ?? string.Empty).Trim();
+        if (foldedQuery.Length == 0)
         {
             return new GetHeadToHeadOpponentsResponse(saveId, athleteId, subjectAthlete, []);
         }
 
-        string escaped = EscapeLike(trimmed);
-        string pattern = $"%{escaped}%";
-        var rows = await context.SaveAthletes
-            .AsNoTracking()
-            .Where(e => e.Id != athleteId && EF.Functions.Like(e.Name, pattern, "\\"))
-            .OrderBy(e => EF.Functions.Like(e.Name, escaped, "\\") ? 0 : 1)
-            .ThenBy(e => e.Name)
-            .ThenBy(e => e.Id)
-            .Take(boundedTake)
-            .Select(e => new { e.Id, e.Name, e.SportingColor })
+        await context.Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        SqliteConnection connection = (SqliteConnection)context.Database.GetDbConnection();
+        connection.CreateFunction<string?, string?>(
+            FoldFunctionName,
+            static value => value is null ? null : FoldName(value),
+            isDeterministic: true);
+        const string candidateSql = """
+            SELECT "Id" AS "Id", "Name" AS "Name", "SportingColor" AS "SportingColor"
+            FROM "SaveAthletes"
+            WHERE "Id" <> {0} AND instr(mss_head_to_head_fold("Name"), {1}) > 0
+            ORDER BY CASE WHEN mss_head_to_head_fold("Name") = {1} THEN 0 ELSE 1 END,
+                     "Name" COLLATE BINARY,
+                     "Id"
+            LIMIT {2}
+            """;
+        List<CandidateRow> rows = await context.Database
+            .SqlQueryRaw<CandidateRow>(candidateSql, athleteId, foldedQuery, boundedTake)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         Dictionary<int, CareerInfo> careers = await LoadCareersAsync(context, rows.Select(row => row.Id), cancellationToken).ConfigureAwait(false);
@@ -218,11 +228,20 @@ public sealed class GetHeadToHeadHandler
         return careers;
     }
 
-    private static string EscapeLike(string value) =>
-        value
-            .Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("%", "\\%", StringComparison.Ordinal)
-            .Replace("_", "\\_", StringComparison.Ordinal);
+    private static string FoldName(string value)
+    {
+        string decomposed = value.Normalize(NormalizationForm.FormD);
+        StringBuilder builder = new(decomposed.Length);
+        foreach (char character in decomposed)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
+            {
+                builder.Append(char.ToLowerInvariant(character));
+            }
+        }
+
+        return builder.ToString().Normalize(NormalizationForm.FormC);
+    }
 
     private static string ColorName(int color) =>
         Enum.IsDefined(typeof(SportingColor), color)
@@ -333,4 +352,13 @@ public sealed class GetHeadToHeadHandler
     }
 
     private sealed record CareerInfo(bool IsActive, string? CurrentLeagueName);
+
+    private sealed class CandidateRow
+    {
+        public int Id { get; set; }
+
+        public string Name { get; set; } = string.Empty;
+
+        public int SportingColor { get; set; }
+    }
 }

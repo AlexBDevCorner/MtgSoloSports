@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ApiError, apiErrorMessage, isAbort } from '../../shared/api/http';
+import { isAbort } from '../../shared/api/http';
 import { fetchAthleteHeadToHead, type AthleteHeadToHead } from './athleteApi';
+import { comparisonFailureMessage } from './athleteCompareErrors';
 
 export interface AthleteHeadToHeadState {
   data: AthleteHeadToHead | null;
@@ -9,59 +10,74 @@ export interface AthleteHeadToHeadState {
   notFound: boolean;
 }
 
+interface LoadState extends AthleteHeadToHeadState {
+  key: string | null;
+}
+
 export function useAthleteHeadToHead(
   saveId: string,
   athleteId: number,
   opponentId: number | null,
 ): AthleteHeadToHeadState {
-  const [data, setData] = useState<AthleteHeadToHead | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notFound, setNotFound] = useState(false);
+  const requestKey = opponentId === null ? null : `${saveId}|${athleteId}|${opponentId}`;
+  const [state, setState] = useState<LoadState>(() => ({
+    key: requestKey,
+    data: null,
+    loading: requestKey !== null,
+    error: null,
+    notFound: false,
+  }));
 
   useEffect(() => {
-    if (opponentId === null) {
-      setData(null);
-      setLoading(false);
-      setError(null);
-      setNotFound(false);
+    if (requestKey === null || opponentId === null) {
+      setState({ key: null, data: null, loading: false, error: null, notFound: false });
       return;
     }
 
     const controller = new AbortController();
     const { signal } = controller;
     let cancelled = false;
-    setData(null);
-    setLoading(true);
-    setError(null);
-    setNotFound(false);
+    setState({ key: requestKey, data: null, loading: true, error: null, notFound: false });
 
     fetchAthleteHeadToHead(saveId, athleteId, opponentId, signal)
       .then((loaded) => {
         if (cancelled || signal.aborted) {
           return;
         }
-        setData(loaded);
-        setLoading(false);
+        setState({ key: requestKey, data: loaded, loading: false, error: null, notFound: false });
       })
       .catch((failure: unknown) => {
         if (cancelled || signal.aborted || isAbort(failure)) {
           return;
         }
-        if (failure instanceof ApiError && failure.status === 404) {
-          setNotFound(true);
-          setError('That athlete or save no longer exists.');
-        } else {
-          setError(apiErrorMessage(failure));
-        }
-        setLoading(false);
+        const failureMessage = comparisonFailureMessage(failure, athleteId === opponentId);
+        setState({
+          key: requestKey,
+          data: null,
+          loading: false,
+          error: failureMessage.message,
+          notFound: failureMessage.notFound,
+        });
       });
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [saveId, athleteId, opponentId]);
+  }, [saveId, athleteId, opponentId, requestKey]);
 
-  return { data, loading, error, notFound };
+  if (state.key !== requestKey) {
+    return {
+      data: null,
+      loading: requestKey !== null,
+      error: null,
+      notFound: false,
+    };
+  }
+  return {
+    data: state.data,
+    loading: state.loading,
+    error: state.error,
+    notFound: state.notFound,
+  };
 }

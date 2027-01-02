@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -237,6 +238,242 @@ public sealed class AthleteHeadToHeadTests
     }
 
     [Fact]
+    public async Task HeadToHead_OpponentLookup_MatchesTrimmedCaseAndAccentInsensitiveSubstrings()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-accent-");
+        try
+        {
+            (int subjectId, _) = await FirstSharedPairAsync(store, saveId, seasonNumber: 1);
+            List<int> others = await OtherAthleteIdsAsync(store, saveId, subjectId, 4);
+            int composedId = others[0];
+            int accentlessId = others[1];
+            int combiningId = others[2];
+            int partialId = others[3];
+            string composedName = "Éowyn, Shieldmaiden";
+            string accentlessName = "Eowyn";
+            string combiningName = "E\u0301owyn, Lady";
+            string partialName = "Éowyn Chronicle";
+            string subjectName = "Éowyn the Subject";
+            await RenameAthletesAsync(store, saveId, new Dictionary<int, string>
+            {
+                [subjectId] = subjectName,
+                [composedId] = composedName,
+                [accentlessId] = accentlessName,
+                [combiningId] = combiningName,
+                [partialId] = partialName,
+            });
+
+            GetHeadToHeadHandler handler = new(store);
+            string[] queries = ["Éowyn", "éowyn", "EOWYN", "eowyn", "eow", "  eow  ", "E\u0301owyn"];
+            foreach (string query in queries)
+            {
+                GetHeadToHeadOpponentsResponse response = await handler.HandleOpponentsAsync(saveId, subjectId, query, 20);
+                response.Athlete.ShouldBe(new HeadToHeadAthlete(subjectId, subjectName));
+                response.Results.ShouldContain(row => row.AthleteId == composedId && row.Name == composedName);
+                response.Results.ShouldContain(row => row.AthleteId == accentlessId && row.Name == accentlessName);
+                response.Results.ShouldContain(row => row.AthleteId == combiningId && row.Name == combiningName);
+                response.Results.ShouldContain(row => row.AthleteId == partialId && row.Name == partialName);
+                response.Results.ShouldAllBe(row => row.AthleteId != subjectId);
+            }
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task HeadToHead_OpponentLookup_AccentFoldedExactMatchesRankBeforeLimit_AndStayDistinct()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-accent-exact-");
+        try
+        {
+            (int subjectId, _) = await FirstSharedPairAsync(store, saveId, seasonNumber: 1);
+            List<int> others = await OtherAthleteIdsAsync(store, saveId, subjectId, 14);
+            int accentedId = others[0];
+            int accentlessId = others[1];
+            Dictionary<int, string> names = new()
+            {
+                [accentedId] = "Éowyn",
+                [accentlessId] = "Eowyn",
+            };
+            List<(int Id, string Name)> partials = [];
+            for (int i = 0; i < 12; i++)
+            {
+                int id = others[2 + i];
+                string name = $"0-{i:D2} eowyn";
+                names[id] = name;
+                partials.Add((id, name));
+            }
+
+            await RenameAthletesAsync(store, saveId, names);
+            List<(int Id, string Name)> exact = new[]
+            {
+                (accentedId, "Éowyn"),
+                (accentlessId, "Eowyn"),
+            }
+            .OrderBy(row => row.Item2, StringComparer.Ordinal)
+            .ThenBy(row => row.Item1)
+            .ToList();
+            List<(int Id, string Name)> expected = exact
+                .Concat(partials
+                    .OrderBy(row => row.Name, StringComparer.Ordinal)
+                    .ThenBy(row => row.Id))
+                .Take(5)
+                .ToList();
+
+            GetHeadToHeadOpponentsResponse response = await new GetHeadToHeadHandler(store)
+                .HandleOpponentsAsync(saveId, subjectId, "eowyn", 5);
+
+            response.Results.Count.ShouldBe(5);
+            response.Results.Select(row => (row.AthleteId, row.Name)).ShouldBe(expected);
+            response.Results.Take(2).Select(row => row.AthleteId).ShouldBe(exact.Select(row => row.Id));
+            response.Results.ShouldContain(row => row.AthleteId == accentedId && row.Name == "Éowyn");
+            response.Results.ShouldContain(row => row.AthleteId == accentlessId && row.Name == "Eowyn");
+            response.Results.Skip(2).ShouldAllBe(row => row.Name.StartsWith("0-", StringComparison.Ordinal));
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task HeadToHead_OpponentLookup_TreatsWildcardCharactersLiterally()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-wildcard-");
+        try
+        {
+            (int subjectId, _) = await FirstSharedPairAsync(store, saveId, seasonNumber: 1);
+            List<int> others = await OtherAthleteIdsAsync(store, saveId, subjectId, 6);
+            int percentId = others[0];
+            int percentOtherId = others[1];
+            int underscoreId = others[2];
+            int underscoreOtherId = others[3];
+            int backslashId = others[4];
+            int backslashOtherId = others[5];
+            await RenameAthletesAsync(store, saveId, new Dictionary<int, string>
+            {
+                [percentId] = "100% Pure",
+                [percentOtherId] = "100X Pure",
+                [underscoreId] = "A_B",
+                [underscoreOtherId] = "AXB",
+                [backslashId] = "C\\D",
+                [backslashOtherId] = "CXD",
+            });
+
+            GetHeadToHeadHandler handler = new(store);
+            (string Query, int MatchId, int OtherId, string MatchName)[] cases =
+            [
+                ("%", percentId, percentOtherId, "100% Pure"),
+                ("100%", percentId, percentOtherId, "100% Pure"),
+                ("_", underscoreId, underscoreOtherId, "A_B"),
+                ("A_B", underscoreId, underscoreOtherId, "A_B"),
+                ("\\", backslashId, backslashOtherId, "C\\D"),
+                ("C\\D", backslashId, backslashOtherId, "C\\D"),
+            ];
+            foreach ((string query, int matchId, int otherId, string matchName) in cases)
+            {
+                GetHeadToHeadOpponentsResponse response = await handler.HandleOpponentsAsync(saveId, subjectId, query, 20);
+                response.Results.ShouldContain(row => row.AthleteId == matchId && row.Name == matchName);
+                response.Results.ShouldNotContain(row => row.AthleteId == otherId);
+            }
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task HeadToHead_OpponentLookup_EmptyInputAndSelfExclusion()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-empty-");
+        try
+        {
+            (int subjectId, _) = await FirstSharedPairAsync(store, saveId, seasonNumber: 1);
+            string subjectName = await AthleteNameAsync(store, saveId, subjectId);
+            GetHeadToHeadHandler handler = new(store);
+            (string? Query, int? Take)[] emptyCases =
+            [
+                (null, null),
+                ("", 10),
+                ("   ", 10),
+                ("\u0301", 10),
+                ("\u0301 \u0301", 10),
+            ];
+            foreach ((string? query, int? take) in emptyCases)
+            {
+                GetHeadToHeadOpponentsResponse response = await handler.HandleOpponentsAsync(saveId, subjectId, query, take);
+                response.Athlete.ShouldBe(new HeadToHeadAthlete(subjectId, subjectName));
+                response.Results.ShouldBeEmpty();
+            }
+
+            GetHeadToHeadOpponentsResponse self = await handler.HandleOpponentsAsync(saveId, subjectId, subjectName, 10);
+            self.Athlete.ShouldBe(new HeadToHeadAthlete(subjectId, subjectName));
+            self.Results.ShouldBeEmpty();
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
+    public async Task HeadToHead_OpponentLookup_BoundsCandidatesAndKeepsQueryCountsSmall()
+    {
+        var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-bounded-");
+        try
+        {
+            (int subjectId, _) = await FirstSharedPairAsync(store, saveId, seasonNumber: 1);
+            List<int> others = await OtherAthleteIdsAsync(store, saveId, subjectId, 15);
+            Dictionary<int, string> names = [];
+            for (int i = 0; i < others.Count; i++)
+            {
+                names[others[i]] = $"Match Candidate {i:D2}";
+            }
+
+            await RenameAthletesAsync(store, saveId, names);
+            RecordingSaveCommandInterceptor recorder = new();
+            SaveStore recordingStore = CreateRecordingStore(root, recorder);
+            await recordingStore.EnsureMigratedAsync(saveId);
+            recorder.Commands.Clear();
+            recorder.Parameters.Clear();
+            GetHeadToHeadHandler handler = new(recordingStore);
+
+            GetHeadToHeadOpponentsResponse response = await handler.HandleOpponentsAsync(saveId, subjectId, "match", 3);
+
+            response.Results.Count.ShouldBe(3);
+            response.Results.Select(row => row.Name).ShouldBe(
+                ["Match Candidate 00", "Match Candidate 01", "Match Candidate 02"]);
+            recorder.Commands.Count.ShouldBeLessThanOrEqualTo(3);
+            int candidateIndex = recorder.Commands.FindIndex(command =>
+                command.Contains("SaveAthletes", StringComparison.Ordinal)
+                && command.Contains("instr(", StringComparison.Ordinal)
+                && command.Contains("LIMIT", StringComparison.Ordinal));
+            candidateIndex.ShouldBeGreaterThanOrEqualTo(0);
+            recorder.Parameters[candidateIndex].ShouldContain(3);
+            foreach (string command in recorder.Commands)
+            {
+                command.ShouldNotContain("StageStandings");
+                command.ShouldNotContain("SeasonStandings");
+                command.ShouldNotContain("Honours");
+                command.ShouldNotContain("Rounds");
+                command.ShouldNotContain("ColorCup");
+                command.ShouldNotContain("TypeCup");
+                command.ShouldNotContain("ChaosCup");
+            }
+
+            GetHeadToHeadOpponentsResponse defaultTake = await handler.HandleOpponentsAsync(saveId, subjectId, "match", null);
+            defaultTake.Results.Count.ShouldBe(10);
+        }
+        finally
+        {
+            TestSaveStores.DeleteRoot(root);
+        }
+    }
+
+    [Fact]
     public async Task HeadToHead_OpponentLookup_FallsBackToLatestMemberships_WhenCareersMissing()
     {
         var (store, root, saveId) = await SharedSaveTemplates.ForkSeason1CompleteAsync("mtgsolosports-h2h-nocareer-");
@@ -330,54 +567,103 @@ public sealed class AthleteHeadToHeadTests
         var (factory, root) = CreateFactory();
         try
         {
-            Guid saveId = await SharedSaveTemplates.SeedSeason1CompleteAsync(Path.Combine(root, "saves"));
-            using HttpClient client = factory.CreateClient();
-
-            using HttpResponseMessage ok = await client.GetAsync($"/api/saves/{saveId:D}/athletes/1/head-to-head/2");
-            ok.StatusCode.ShouldBe(HttpStatusCode.OK);
-            HeadToHeadPayload? payload = await ok.Content.ReadFromJsonAsync<HeadToHeadPayload>();
-            payload.ShouldNotBeNull();
-            payload!.Stage.Meetings.ShouldBe(payload.Stage.AthleteFinishedAhead + payload.Stage.OpponentFinishedAhead);
-            payload.Season.Meetings.ShouldBe(payload.Season.AthleteFinishedAhead + payload.Season.OpponentFinishedAhead);
-
-            using HttpResponseMessage lookup = await client.GetAsync(
-                $"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?q={Uri.EscapeDataString(payload.Opponent.Name)}&take=10");
-            lookup.StatusCode.ShouldBe(HttpStatusCode.OK);
-            OpponentsPayload? opponents = await lookup.Content.ReadFromJsonAsync<OpponentsPayload>();
-            opponents.ShouldNotBeNull();
-            opponents!.Athlete.AthleteId.ShouldBe(1);
-            opponents.Results.ShouldContain(row => row.AthleteId == 2 && row.Name == payload.Opponent.Name);
-            opponents.Results.ShouldAllBe(row => row.AthleteId != 1);
-
-            using HttpResponseMessage same = await client.GetAsync($"/api/saves/{saveId:D}/athletes/1/head-to-head/1");
-            same.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-            (await same.Content.ReadAsStringAsync()).ShouldContain("cannot be compared");
-
-            (string Url, HttpStatusCode Status)[] cases =
-            [
-                ($"/api/saves/{saveId:D}/athletes/0/head-to-head/2", HttpStatusCode.BadRequest),
-                ($"/api/saves/{saveId:D}/athletes/-1/head-to-head/2", HttpStatusCode.BadRequest),
-                ($"/api/saves/{saveId:D}/athletes/1/head-to-head/0", HttpStatusCode.BadRequest),
-                ($"/api/saves/{saveId:D}/athletes/1/head-to-head/-2", HttpStatusCode.BadRequest),
-                ($"/api/saves/{Guid.NewGuid():D}/athletes/1/head-to-head/2", HttpStatusCode.NotFound),
-                ($"/api/saves/{saveId:D}/athletes/999999/head-to-head/1", HttpStatusCode.NotFound),
-                ($"/api/saves/{saveId:D}/athletes/1/head-to-head/999999", HttpStatusCode.NotFound),
-                ($"/api/saves/{saveId:D}/athletes/0/head-to-head/opponents", HttpStatusCode.BadRequest),
-                ($"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?take=0", HttpStatusCode.BadRequest),
-                ($"/api/saves/{Guid.NewGuid():D}/athletes/1/head-to-head/opponents", HttpStatusCode.NotFound),
-                ($"/api/saves/{saveId:D}/athletes/999999/head-to-head/opponents", HttpStatusCode.NotFound),
-            ];
-            foreach ((string url, HttpStatusCode expected) in cases)
+            string savesRoot = Path.Combine(root, "saves");
+            Guid saveId = await SharedSaveTemplates.SeedSeason1CompleteAsync(savesRoot);
+            SaveStore seededStore = TestSaveStores.CreateStoreForRoot(savesRoot);
+            await RenameAthletesAsync(seededStore, saveId, new Dictionary<int, string>
             {
-                using HttpResponseMessage response = await client.GetAsync(url);
-                response.StatusCode.ShouldBe(expected, url);
-            }
+                [3] = "Éowyn, Shieldmaiden",
+            });
+            using HttpClient client = factory.CreateClient();
+            await AssertHeadToHeadSuccessAsync(client, saveId);
+            await AssertAccentedLookupAsync(client, saveId);
+            await AssertSameAthleteValidationAsync(client, saveId);
+            await AssertValidationAndNotFoundStatusesAsync(client, saveId);
         }
         finally
         {
             factory.Dispose();
             TestSaveStores.DeleteRoot(root);
         }
+    }
+
+    private static async Task AssertHeadToHeadSuccessAsync(HttpClient client, Guid saveId)
+    {
+        using HttpResponseMessage ok = await client.GetAsync($"/api/saves/{saveId:D}/athletes/1/head-to-head/2").ConfigureAwait(false);
+        ok.StatusCode.ShouldBe(HttpStatusCode.OK);
+        HeadToHeadPayload? payload = await ok.Content.ReadFromJsonAsync<HeadToHeadPayload>().ConfigureAwait(false);
+        payload.ShouldNotBeNull();
+        payload!.Stage.Meetings.ShouldBe(payload.Stage.AthleteFinishedAhead + payload.Stage.OpponentFinishedAhead);
+        payload.Season.Meetings.ShouldBe(payload.Season.AthleteFinishedAhead + payload.Season.OpponentFinishedAhead);
+
+        using HttpResponseMessage lookup = await client.GetAsync(
+            $"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?q={Uri.EscapeDataString(payload.Opponent.Name)}&take=10").ConfigureAwait(false);
+        lookup.StatusCode.ShouldBe(HttpStatusCode.OK);
+        OpponentsPayload? opponents = await lookup.Content.ReadFromJsonAsync<OpponentsPayload>().ConfigureAwait(false);
+        opponents.ShouldNotBeNull();
+        opponents!.Athlete.AthleteId.ShouldBe(1);
+        opponents.Results.ShouldContain(row => row.AthleteId == 2 && row.Name == payload.Opponent.Name);
+        opponents.Results.ShouldAllBe(row => row.AthleteId != 1);
+    }
+
+    private static async Task AssertAccentedLookupAsync(HttpClient client, Guid saveId)
+    {
+        foreach (string query in new[] { "Éowyn", "eowyn" })
+        {
+            using HttpResponseMessage response = await client.GetAsync(
+                $"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?q={Uri.EscapeDataString(query)}&take=10").ConfigureAwait(false);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            OpponentsPayload? opponents = await response.Content.ReadFromJsonAsync<OpponentsPayload>().ConfigureAwait(false);
+            opponents.ShouldNotBeNull();
+            opponents!.Results.ShouldContain(row => row.AthleteId == 3 && row.Name == "Éowyn, Shieldmaiden");
+        }
+    }
+
+    private static async Task AssertSameAthleteValidationAsync(HttpClient client, Guid saveId)
+    {
+        using HttpResponseMessage same = await client.GetAsync($"/api/saves/{saveId:D}/athletes/1/head-to-head/1").ConfigureAwait(false);
+        same.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        string sameBody = await same.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using (JsonDocument sameJson = JsonDocument.Parse(sameBody))
+        {
+            sameJson.RootElement.GetProperty("error").GetString()
+                .ShouldBe("An athlete cannot be compared with themselves.");
+        }
+
+        sameBody.ShouldNotContain("(Parameter");
+        sameBody.ShouldNotContain("opponentId");
+    }
+
+    private static async Task AssertValidationAndNotFoundStatusesAsync(HttpClient client, Guid saveId)
+    {
+        (string Url, HttpStatusCode Status)[] cases =
+        [
+            ($"/api/saves/{saveId:D}/athletes/0/head-to-head/2", HttpStatusCode.BadRequest),
+            ($"/api/saves/{saveId:D}/athletes/-1/head-to-head/2", HttpStatusCode.BadRequest),
+            ($"/api/saves/{saveId:D}/athletes/1/head-to-head/0", HttpStatusCode.BadRequest),
+            ($"/api/saves/{saveId:D}/athletes/1/head-to-head/-2", HttpStatusCode.BadRequest),
+            ($"/api/saves/{Guid.NewGuid():D}/athletes/1/head-to-head/2", HttpStatusCode.NotFound),
+            ($"/api/saves/{saveId:D}/athletes/999999/head-to-head/1", HttpStatusCode.NotFound),
+            ($"/api/saves/{saveId:D}/athletes/1/head-to-head/999999", HttpStatusCode.NotFound),
+            ($"/api/saves/{saveId:D}/athletes/0/head-to-head/opponents", HttpStatusCode.BadRequest),
+            ($"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?take=0", HttpStatusCode.BadRequest),
+            ($"/api/saves/{Guid.NewGuid():D}/athletes/1/head-to-head/opponents", HttpStatusCode.NotFound),
+            ($"/api/saves/{saveId:D}/athletes/999999/head-to-head/opponents", HttpStatusCode.NotFound),
+        ];
+        foreach ((string url, HttpStatusCode expected) in cases)
+        {
+            using HttpResponseMessage response = await client.GetAsync(url).ConfigureAwait(false);
+            response.StatusCode.ShouldBe(expected, url);
+            string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            body.ShouldNotContain("(Parameter");
+        }
+
+        using HttpResponseMessage invalidTake = await client.GetAsync(
+            $"/api/saves/{saveId:D}/athletes/1/head-to-head/opponents?take=0").ConfigureAwait(false);
+        invalidTake.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        string invalidTakeBody = await invalidTake.Content.ReadAsStringAsync().ConfigureAwait(false);
+        invalidTakeBody.ShouldContain("take must be 1..20.");
+        invalidTakeBody.ShouldNotContain("(Parameter");
     }
 
     private static async Task AssertNamesAsync(
@@ -614,6 +900,41 @@ public sealed class AthleteHeadToHeadTests
         return rows;
     }
 
+    private static async Task<List<int>> OtherAthleteIdsAsync(
+        SaveStore store,
+        Guid saveId,
+        int excludeId,
+        int count)
+    {
+        using SaveDbContext context = store.OpenDbContext(saveId);
+        return await context.SaveAthletes
+            .AsNoTracking()
+            .Where(e => e.Id != excludeId)
+            .OrderBy(e => e.Id)
+            .Select(e => e.Id)
+            .Take(count)
+            .ToListAsync().ConfigureAwait(false);
+    }
+
+    private static async Task RenameAthletesAsync(
+        SaveStore store,
+        Guid saveId,
+        Dictionary<int, string> names)
+    {
+        using SaveDbContext context = store.OpenDbContext(saveId);
+        List<int> ids = [.. names.Keys];
+        List<SaveAthleteEntity> rows = await context.SaveAthletes
+            .Where(e => ids.Contains(e.Id))
+            .ToListAsync().ConfigureAwait(false);
+        rows.Count.ShouldBe(names.Count);
+        foreach (SaveAthleteEntity row in rows)
+        {
+            row.Name = names[row.Id];
+        }
+
+        await context.SaveChangesAsync().ConfigureAwait(false);
+    }
+
     private static async Task<string> AthleteNameAsync(SaveStore store, Guid saveId, int athleteId)
     {
         using SaveDbContext context = store.OpenDbContext(saveId);
@@ -707,6 +1028,8 @@ public sealed class AthleteHeadToHeadTests
     {
         public List<string> Commands { get; } = [];
 
+        public List<List<object?>> Parameters { get; } = [];
+
         InterceptionResult<DbCommand> IDbCommandInterceptor.CommandCreating(CommandCorrelatedEventData eventData, InterceptionResult<DbCommand> result) => result;
 
         DbCommand IDbCommandInterceptor.CommandCreated(CommandEndEventData eventData, DbCommand result) => result;
@@ -779,7 +1102,17 @@ public sealed class AthleteHeadToHeadTests
             return ValueTask.FromResult(result);
         }
 
-        private void Record(DbCommand command) => Commands.Add(command.CommandText);
+        private void Record(DbCommand command)
+        {
+            Commands.Add(command.CommandText);
+            List<object?> values = [];
+            foreach (DbParameter parameter in command.Parameters)
+            {
+                values.Add(parameter.Value);
+            }
+
+            Parameters.Add(values);
+        }
     }
 
     private sealed class TestHostEnvironment : IHostEnvironment
