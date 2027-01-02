@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiError, apiErrorMessage, isAbort } from '../../shared/api/http';
+import { isAbort } from '../../shared/api/http';
 import { Card } from '../../shared/ui/Card';
 import { Loading, Notice } from '../../shared/ui/Notice';
 import { AthleteLink, Link } from '../routing/router';
@@ -8,6 +8,11 @@ import {
   fetchAthleteHeadToHeadOpponents,
   type AthleteHeadToHeadOpponent,
 } from './athleteApi';
+import {
+  firstAthleteErrorMessage,
+  opponentSearchErrorMessage,
+} from './athleteCompareErrors';
+import './AthleteComparePage.css';
 import { useAthleteHeadToHead } from './useAthleteHeadToHead';
 
 function CompareLinks({
@@ -36,20 +41,34 @@ function CompareLinks({
   );
 }
 
+interface OpponentSearchState {
+  query: string;
+  results: AthleteHeadToHeadOpponent[];
+  searching: boolean;
+  error: string | null;
+  searched: boolean;
+}
+
+const EMPTY_SEARCH: OpponentSearchState = {
+  query: '',
+  results: [],
+  searching: false,
+  error: null,
+  searched: false,
+};
+
 function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: number }) {
   const [name, setName] = useState<string | null>(null);
   const [loadingSubject, setLoadingSubject] = useState(true);
   const [subjectError, setSubjectError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<AthleteHeadToHeadOpponent[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [searched, setSearched] = useState(false);
+  const [search, setSearch] = useState<OpponentSearchState>(EMPTY_SEARCH);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     let cancelled = false;
+    setName(null);
     setLoadingSubject(true);
     setSubjectError(null);
 
@@ -65,11 +84,7 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
         if (cancelled || signal.aborted || isAbort(failure)) {
           return;
         }
-        if (failure instanceof ApiError && failure.status === 404) {
-          setSubjectError('That athlete no longer exists in this save.');
-        } else {
-          setSubjectError(apiErrorMessage(failure));
-        }
+        setSubjectError(firstAthleteErrorMessage(failure));
         setLoadingSubject(false);
       });
 
@@ -82,41 +97,39 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
-      setResults([]);
-      setSearching(false);
-      setSearchError(null);
-      setSearched(false);
+      setSearch(EMPTY_SEARCH);
       return;
     }
 
     const controller = new AbortController();
     const { signal } = controller;
     let cancelled = false;
-    setResults([]);
-    setSearching(true);
-    setSearchError(null);
-    setSearched(false);
+    setSearch({ query: trimmed, results: [], searching: true, error: null, searched: false });
 
     fetchAthleteHeadToHeadOpponents(saveId, athleteId, trimmed, signal)
       .then((response) => {
         if (cancelled || signal.aborted) {
           return;
         }
-        setResults(response.results.filter((row) => row.athleteId !== athleteId));
-        setSearched(true);
-        setSearching(false);
+        setSearch({
+          query: trimmed,
+          results: response.results.filter((row) => row.athleteId !== athleteId),
+          searching: false,
+          error: null,
+          searched: true,
+        });
       })
       .catch((failure: unknown) => {
         if (cancelled || signal.aborted || isAbort(failure)) {
           return;
         }
-        if (failure instanceof ApiError && failure.status === 404) {
-          setSearchError('That save no longer exists.');
-        } else {
-          setSearchError(apiErrorMessage(failure));
-        }
-        setSearched(true);
-        setSearching(false);
+        setSearch({
+          query: trimmed,
+          results: [],
+          searching: false,
+          error: opponentSearchErrorMessage(failure),
+          searched: true,
+        });
       });
 
     return () => {
@@ -145,6 +158,13 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
     );
   }
 
+  const trimmedQuery = query.trim();
+  const matchesQuery = search.query === trimmedQuery;
+  const results = matchesQuery ? search.results : [];
+  const searching = trimmedQuery.length > 0 && (!matchesQuery || search.searching);
+  const searchError = matchesQuery ? search.error : null;
+  const searched = matchesQuery && search.searched;
+
   return (
     <div className="dashboard">
       <Card eyebrow="Compare athletes" title="Choose an opponent" className="compare-card">
@@ -166,13 +186,21 @@ function OpponentPicker({ saveId, athleteId }: { saveId: string; athleteId: numb
         {searchError ? (
           <Notice tone="error" title="Search unavailable">
             <p>{searchError}</p>
+            <p className="live-buttons">
+              <Link to={dashboardPath(saveId)} className="ghost-button">
+                Back to dashboard
+              </Link>
+              <Link to={savesPath()} className="ghost-button">
+                Back to saves
+              </Link>
+            </p>
           </Notice>
         ) : null}
         {!searching && !searchError && !searched ? (
           <p className="muted">Type part of an athlete&apos;s name to find an opponent.</p>
         ) : null}
         {!searching && !searchError && searched && results.length === 0 ? (
-          <Notice tone="empty" title={`No other athletes match “${query.trim()}”`}>
+          <Notice tone="empty" title={`No other athletes match “${trimmedQuery}”`}>
             <p>Try a shorter name fragment. The first athlete is never offered as an opponent.</p>
           </Notice>
         ) : null}
@@ -232,7 +260,7 @@ function HeadToHeadView({
   const state = useAthleteHeadToHead(saveId, athleteId, opponentId);
   const actions = <CompareLinks saveId={saveId} athleteId={athleteId} includeProfile />;
 
-  if (state.loading && !state.data) {
+  if (state.loading) {
     return (
       <Card eyebrow="Compare athletes" title="Head to head" action={actions} className="compare-card">
         <Loading label="Loading head-to-head comparison…" />
@@ -328,37 +356,57 @@ function HeadToHeadView({
               <p className="muted">No stage meetings to show.</p>
             ) : (
               <div
-                className="table-wrap"
+                className="table-wrap compare-meetings-wrap"
                 role="region"
                 aria-label="Latest stage meetings"
                 tabIndex={0}
               >
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col" className="numeric">
+                <table className="data-table compare-meetings-table" role="table">
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th scope="col" role="columnheader" className="numeric">
                         Season
                       </th>
-                      <th scope="col">League</th>
-                      <th scope="col" className="numeric">
+                      <th scope="col" role="columnheader">
+                        League
+                      </th>
+                      <th scope="col" role="columnheader" className="numeric">
                         Stage
                       </th>
-                      <th scope="col" className="numeric">
-                        First rank
+                      <th scope="col" role="columnheader" className="numeric">
+                        {`${data.athlete.name} rank`}
                       </th>
-                      <th scope="col" className="numeric">
-                        Opponent rank
+                      <th scope="col" role="columnheader" className="numeric">
+                        {`${data.opponent.name} rank`}
                       </th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody role="rowgroup">
                     {data.latestStageMeetings.map((meeting) => (
-                      <tr key={`${meeting.seasonNumber}-${meeting.leagueId}-${meeting.stageNumber}`}>
-                        <td className="numeric">{meeting.seasonNumber}</td>
-                        <td>{meeting.leagueName}</td>
-                        <td className="numeric">{meeting.stageNumber}</td>
-                        <td className="numeric">{`P${meeting.athleteRank}`}</td>
-                        <td className="numeric">{`P${meeting.opponentRank}`}</td>
+                      <tr
+                        key={`${meeting.seasonNumber}-${meeting.leagueId}-${meeting.stageNumber}`}
+                        role="row"
+                      >
+                        <td role="cell" className="numeric">
+                          <span className="compare-cell-label">Season</span>
+                          {meeting.seasonNumber}
+                        </td>
+                        <td role="cell">
+                          <span className="compare-cell-label">League</span>
+                          {meeting.leagueName}
+                        </td>
+                        <td role="cell" className="numeric">
+                          <span className="compare-cell-label">Stage</span>
+                          {meeting.stageNumber}
+                        </td>
+                        <td role="cell" className="numeric compare-rank-cell">
+                          <span className="compare-rank-label">{data.athlete.name}</span>
+                          <span className="compare-rank-value">{`P${meeting.athleteRank}`}</span>
+                        </td>
+                        <td role="cell" className="numeric compare-rank-cell">
+                          <span className="compare-rank-label">{data.opponent.name}</span>
+                          <span className="compare-rank-value">{`P${meeting.opponentRank}`}</span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>

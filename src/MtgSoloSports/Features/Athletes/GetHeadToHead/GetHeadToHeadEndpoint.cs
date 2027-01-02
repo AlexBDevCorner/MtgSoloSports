@@ -57,7 +57,7 @@ public static class GetHeadToHeadEndpoint
         }
         catch (ArgumentException ex)
         {
-            return Results.BadRequest(new { error = ex.Message });
+            return Results.BadRequest(new { error = ValidationMessage(ex) });
         }
         catch (SaveNotFoundException)
         {
@@ -67,13 +67,23 @@ public static class GetHeadToHeadEndpoint
         {
             return Results.NotFound();
         }
-        catch (SaveCorruptionException ex)
+        catch (SaveCorruptionException)
         {
-            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status500InternalServerError);
+            return Results.Json(
+                new { error = "The head-to-head comparison could not be loaded because the save data may be damaged." },
+                statusCode: StatusCodes.Status500InternalServerError);
         }
-        catch (InvalidOperationException ex)
+        catch (InvalidOperationException)
         {
-            return Results.BadRequest(new { error = ex.Message });
+            return Results.BadRequest(new { error = "The head-to-head request is not valid for this save." });
         }
+    }
+
+    private static string ValidationMessage(ArgumentException exception)
+    {
+        string message = exception.Message;
+        const string parameterSuffix = " (Parameter '";
+        int suffixAt = message.LastIndexOf(parameterSuffix, StringComparison.Ordinal);
+        return suffixAt > 0 ? message[..suffixAt] : message;
     }
 }
